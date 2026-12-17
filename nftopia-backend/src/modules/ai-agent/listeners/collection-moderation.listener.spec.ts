@@ -1,3 +1,4 @@
+import type { Queue } from 'bull';
 import { CollectionModerationListener } from './collection-moderation.listener';
 import { MODERATE_COLLECTION_JOB } from './ai-moderation.types';
 import type { CollectionModerationEvent } from './ai-moderation.types';
@@ -13,7 +14,9 @@ describe('CollectionModerationListener (#821)', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    listener = new CollectionModerationListener(moderationQueue as never);
+    listener = new CollectionModerationListener(
+      moderationQueue as unknown as Queue<CollectionModerationEvent>,
+    );
   });
 
   it('enqueues a moderate-collection job on collection.created with the listing retry/backoff options', async () => {

@@ -579,9 +579,7 @@ describe('CollectionService', () => {
       async (_field, dto) => {
       const collection = makeCollection();
       mockCollectionRepository.findOne.mockResolvedValue(collection);
-      mockCollectionRepository.save.mockImplementation(
-        (obj: Collection) => Promise.resolve(obj),
-      );
+      mockCollectionRepository.save.mockResolvedValue(collection);
 
       await service.update('collection-1', dto, 'creator-1');
 
@@ -598,9 +596,7 @@ describe('CollectionService', () => {
     it('does not emit collection.updated when moderated fields are unchanged', async () => {
       const collection = makeCollection();
       mockCollectionRepository.findOne.mockResolvedValue(collection);
-      mockCollectionRepository.save.mockImplementation(
-        (obj: Collection) => Promise.resolve(obj),
-      );
+      mockCollectionRepository.save.mockResolvedValue(collection);
 
       await service.update(
         'collection-1',
@@ -614,9 +610,7 @@ describe('CollectionService', () => {
     it('does not emit collection.updated for a symbol-only update', async () => {
       const collection = makeCollection();
       mockCollectionRepository.findOne.mockResolvedValue(collection);
-      mockCollectionRepository.save.mockImplementation(
-        (obj: Collection) => Promise.resolve(obj),
-      );
+      mockCollectionRepository.save.mockResolvedValue(collection);
 
       await service.update('collection-1', { symbol: 'NEW' }, 'creator-1');
 

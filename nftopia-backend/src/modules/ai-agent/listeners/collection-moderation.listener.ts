@@ -23,7 +23,7 @@ export class CollectionModerationListener {
 
   constructor(
     @InjectQueue(AI_MODERATION_QUEUE_NAME)
-    private readonly moderationQueue: Queue,
+    private readonly moderationQueue: Queue<CollectionModerationEvent>,
   ) {}
 
   @OnEvent('collection.created')
