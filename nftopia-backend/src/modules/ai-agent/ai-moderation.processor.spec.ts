@@ -4,6 +4,7 @@
 process.env.ANTHROPIC_API_KEY = 'test-anthropic-key';
 
 import type { Job } from 'bull';
+import type { Logger } from '@nestjs/common';
 import { AiModerationProcessor } from './ai-moderation.processor';
 import { registerToolSet, unregisterToolSet } from './tools/tool-set.registry';
 import type {
@@ -355,9 +356,9 @@ describe('AiModerationProcessor (#527)', () => {
     let warnSpy: jest.SpyInstance;
 
     beforeEach(() => {
-      const logger = (processor as unknown as { logger: object }).logger;
-      errorSpy = jest.spyOn(logger as never, 'error').mockImplementation();
-      warnSpy = jest.spyOn(logger as never, 'warn').mockImplementation();
+      const logger = (processor as unknown as { logger: Logger }).logger;
+      errorSpy = jest.spyOn(logger, 'error').mockImplementation();
+      warnSpy = jest.spyOn(logger, 'warn').mockImplementation();
       contentFlagService.findExistingFlag.mockResolvedValue(null);
       contentFlagService.createFlag.mockResolvedValue({ id: 'flag-1' });
       moderationAlertService.alertExhausted.mockResolvedValue(undefined);
