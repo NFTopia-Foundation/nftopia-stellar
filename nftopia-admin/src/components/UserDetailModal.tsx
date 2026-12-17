@@ -63,6 +63,7 @@ export interface UserDetailModalProps {
   onBanClick: (user: UserDetailData['user']) => void
   onUnbanClick: (user: UserDetailData['user']) => void
   unbanning?: boolean
+  disableBan?: boolean
 }
 
 /** Formats a raw Horizon balance string for display (#695); null/undefined means unknown. */
@@ -97,6 +98,7 @@ function UserDetailModalContent({
   onBanClick,
   onUnbanClick,
   unbanning = false,
+  disableBan = false,
 }: Omit<UserDetailModalProps, 'open'>) {
   const [copied, setCopied] = useState(false)
   const [activeTab, setActiveTab] = useState<'profile' | 'wallets' | 'activity' | 'moderation'>('profile')
@@ -171,7 +173,9 @@ function UserDetailModalContent({
                 <button
                   type="button"
                   onClick={() => onBanClick(user)}
-                  className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-red-500"
+                  disabled={disableBan}
+                  title={disableBan ? 'You cannot ban your own account' : undefined}
+                  className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   Ban Account
                 </button>
