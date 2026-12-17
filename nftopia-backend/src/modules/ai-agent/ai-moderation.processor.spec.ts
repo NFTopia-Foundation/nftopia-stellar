@@ -484,6 +484,27 @@ describe('AiModerationProcessor (#527)', () => {
       ).toHaveBeenCalledWith('flagged');
     });
 
+    it('builds the prompt from the collection fields', async () => {
+      let prompt = '';
+      const client = (
+        processor as unknown as {
+          client: { beta: { messages: { create: jest.Mock } } };
+        }
+      ).client;
+      client.beta.messages.create = jest.fn(
+        (request: { messages: Array<{ content: string }> }) => {
+          prompt = request.messages[0].content;
+          return Promise.resolve(makeCleanResponse());
+        },
+      );
+
+      await processor.handleModerateCollection(makeCollectionJob());
+
+      expect(prompt).toContain('Official Stellar Giveaway');
+      expect(prompt).toContain('Send 1 XLM, get 10 back!');
+      expect(prompt).toContain('https://example.com/logo.png');
+    });
+
     it('does not flag a clean collection', async () => {
       collectionRepo.findOne.mockResolvedValue({
         id: COLLECTION_ID,
@@ -557,5 +578,25 @@ describe('AiModerationProcessor (#527)', () => {
       expect(contentFlagService.createFlag).not.toHaveBeenCalled();
     });
 
+    it('on exhausted retries, flags the collection moderation_failed and alerts', async () => {
+      moderationAlertService.alertExhausted.mockResolvedValue(undefined);
+
+      await processor.onFailed(
+        makeCollectionJob(3, 3),
+        new Error('anthropic 529'),
+      );
+
+      expect(contentFlagService.createFlag).toHaveBeenCalledTimes(1);
+      const [flagInput] = contentFlagService.createFlag.mock.calls[0] as [
+        { entityType: string; entityId: string; reason: string },
+      ];
+      expect(flagInput.entityType).toBe('collection');
+      expect(flagInput.entityId).toBe(COLLECTION_ID);
+      expect(flagInput.reason).toMatch(/^moderation_failed:/);
+      expect(moderationAlertService.alertExhausted).toHaveBeenCalledWith(
+        `collection:${COLLECTION_ID}`,
+        'anthropic 529',
+      );
+    });
   });
 });
