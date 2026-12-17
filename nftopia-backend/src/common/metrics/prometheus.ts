@@ -78,7 +78,7 @@ const transactionReconciliationCorrectionsTotal = new Counter({
 const aiModerationJobsProcessedTotal = new Counter({
   name: 'ai_moderation_jobs_processed_total',
   help: 'Total number of ai-moderation queue jobs processed, by outcome',
-  labelNames: ['outcome'], // 'flagged' | 'below_threshold' | 'clean' | 'skipped' | 'error'
+  labelNames: ['outcome'], // 'flagged' | 'below_threshold' | 'clean' | 'refused' | 'skipped' | 'error'
   registers: [registry],
 });
 
@@ -256,7 +256,13 @@ export class PrometheusService {
   }
 
   incrementAiModerationJobProcessed(
-    outcome: 'flagged' | 'below_threshold' | 'clean' | 'skipped' | 'error',
+    outcome:
+      | 'flagged'
+      | 'below_threshold'
+      | 'clean'
+      | 'refused'
+      | 'skipped'
+      | 'error',
   ): void {
     try {
       aiModerationJobsProcessedTotal.inc({ outcome });
