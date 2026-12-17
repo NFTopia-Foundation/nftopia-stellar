@@ -68,7 +68,10 @@
     "collections": "Colecciones",
     "settings": "Configuración",
     "contentFlags": "Contenido marcado",
-    "transactionRetry": "Reintentos"
+    "transactionRetry": "Reintentos",
+    "aiUsage": "Uso de IA",
+    "auditLogs": "Registros de auditoría",
+    "collectionVerification": "Verificación de colecciones"
   },
   "shell": {
     "openSidebar": "Abrir menú lateral",
@@ -184,6 +187,85 @@
       "page": "Página {{page}} de {{pages}}"
     }
   },
+  "collections": {
+    "title": "Verificación de colecciones",
+    "description": "Revisa y verifica colecciones NFT pendientes de publicación.",
+    "empty": "No hay colecciones que coincidan con estos filtros.",
+    "error": {
+      "load": "No se pudieron cargar las colecciones.",
+      "approve": "No se pudo aprobar la colección. Inténtalo de nuevo.",
+      "reject": "No se pudo rechazar la colección. Inténtalo de nuevo.",
+      "bulkAction": "No se pudieron resolver algunas de las colecciones seleccionadas. Inténtalo de nuevo.",
+      "resolve": "No se pudo resolver la colección. Inténtalo de nuevo."
+    },
+    "filters": {
+      "status": "Estado"
+    },
+    "columns": {
+      "select": "Seleccionar",
+      "item": "Elemento",
+      "reason": "Motivo",
+      "severity": "Gravedad",
+      "status": "Estado",
+      "created": "Fecha",
+      "actions": "Acciones"
+    },
+    "actions": {
+      "bulkApproveReject": "Aprobar/rechazar seleccionadas"
+    },
+    "status": {
+      "pending": "Pendiente",
+      "approved": "Aprobado",
+      "rejected": "Rechazado"
+    },
+    "severity": {
+      "low": "Gravedad baja",
+      "medium": "Gravedad media",
+      "high": "Gravedad alta",
+      "critical": "Gravedad crítica"
+    },
+    "results": "{{count}} colecciones coincidentes (se muestran hasta 50).",
+    "pending": {
+      "overdue": "atrasado"
+    },
+    "pagination": {
+      "label": "Páginas de verificación de colecciones",
+      "previous": "Anterior",
+      "next": "Siguiente",
+      "page": "Página {{page}} de {{pages}}"
+    },
+    "confirm": {
+      "approve": "Aprobar colección {{collectionName}} para publicación?",
+      "reject": "Rechazar colección {{collectionName}}?"
+    },
+    "success": {
+      "approve": "Colección aprobada.",
+      "reject": "Colección rechazada."
+    },
+    "notice": {
+      "approve": "Colección aprobada con éxito.",
+      "reject": "Colección rechazada con éxito."
+    }
+  },
+  "auditLogs": {
+    "title": "Registros de auditoría",
+    "description": "Filtra acciones administrativas por actor, acción, entidad y rango de fechas.",
+    "empty": "No hay entradas de auditoría que coincidan con estos filtros.",
+    "filters": { "admin": "Usuario administrador", "action": "Tipo de acción", "allActions": "Todas las acciones", "entityType": "Tipo de entidad", "entityId": "ID de entidad", "startDate": "Fecha inicial", "endDate": "Fecha final" },
+    "columns": { "created": "Creado", "admin": "Administrador", "action": "Acción", "entityType": "Tipo de entidad", "entityId": "ID de entidad", "ip": "Dirección IP", "userAgent": "Agente de usuario" },
+    "pagination": { "label": "Páginas de auditoría", "previous": "Anterior", "next": "Siguiente", "status": "Página {{page}} de {{pages}}" },
+    "error": { "load": "No se pudieron cargar los registros de auditoría." }
+  },
+  "aiUsage": {
+    "title": "Uso y coste de IA",
+    "description": "Consulta el consumo de IA por usuario, administra límites y revisa llamadas a herramientas.",
+    "health": { "loading": "Comprobando salud de IA", "up": "IA saludable", "down": "IA no disponible", "unconfigured": "IA no configurada" },
+    "lookup": { "title": "Uso por usuario", "userId": "ID de usuario", "submit": "Buscar", "loading": "Cargando…", "daily": "Diario", "monthly": "Mensual", "tokens": "Tokens", "cap": "Límite", "cost": "Coste estimado", "remaining": "Restante" },
+    "override": { "set": "Establecer límite", "setTitle": "Establecer límite personalizado de IA", "setDescription": "Reemplaza los límites seleccionados para este usuario.", "clear": "Eliminar límite", "clearTitle": "Eliminar límite personalizado de IA", "clearDescription": "Esto restaura los límites configurados por el entorno.", "daily": "Límite diario de tokens", "monthly": "Límite mensual de tokens" },
+    "aggregate": { "title": "Uso de toda la plataforma", "dependency": "La agregación global aún no está disponible. Requiere un endpoint del backend que agregue los registros de uso de IA." },
+    "logs": { "title": "Registro de llamadas a herramientas", "empty": "No se encontraron llamadas a herramientas de IA.", "success": "Éxito", "failed": "Falló", "columns": { "tool": "Herramienta", "user": "Usuario", "session": "Sesión", "status": "Estado", "created": "Creado" } },
+    "error": { "usage": "No se pudo cargar el uso de IA de este usuario.", "logs": "No se pudo cargar el registro de herramientas de IA.", "override": "No se pudo actualizar el límite personalizado de IA." }
+  },
   "dlq": {
     "title": "Reintentos de transacciones",
     "description": "Las liquidaciones fallidas que agotaron sus reintentos llegan a la cola de mensajes fallidos (DLQ). Revísalas, reinténtalas o cancela un reintento que se volvió a encolar.",
@@ -192,6 +274,8 @@
     "forbidden": "No tienes acceso a las operaciones de reintento de transacciones.",
     "noError": "Sin error registrado",
     "listTitle": "Cola de mensajes fallidos ({{count}})",
+    "lookup": { "label": "Buscar ID de transacción", "submit": "Buscar", "loading": "Buscando…", "invalid": "El ID de transacción debe ser numérico.", "notFound": "No se encontró ningún reintento para ese ID de transacción." },
+    "detail": { "title": "Detalles de reintento para la transacción #{{tx}}", "explorer": "Ver transacción en Stellar Expert", "entered": "Ingresó", "nextRetry": "Próximo reintento", "attempt": "Intento {{attempt}}" },
     "metrics": {
       "title": "Métricas de reintentos",
       "dlqSize": "En la DLQ",
@@ -200,8 +284,16 @@
       "total": "Todos los reintentos",
       "trendTitle": "Entradas a la DLQ, últimos 7 días (UTC)",
       "trendNote": "Basado en las {{count}} entradas más recientes de la DLQ.",
+      "reasonsTitle": "Principales motivos de fallo",
       "recentTitle": "Actividad reciente de la DLQ",
       "recentItem": "Transacción #{{tx}} · reintento {{id}}"
+    },
+    "reasons": {
+      "timeout": "Tiempo de espera",
+      "insufficient_balance": "Saldo insuficiente",
+      "contract_error": "Error de contrato",
+      "rpc_unavailable": "RPC no disponible",
+      "other": "Otro"
     },
     "status": {
       "pending": "Pendiente",

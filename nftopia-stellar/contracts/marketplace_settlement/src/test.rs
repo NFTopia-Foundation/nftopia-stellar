@@ -601,6 +601,111 @@ fn test_create_trade_empty_nfts_fails() {
         .is_err());
 }
 
+/// Builds a funded (accepted) trade of one NFT each way, each NFT backed by
+/// its own `MockNft` instance with a real, stateful `owner_of`/`transfer` —
+/// unlike `MockEscrowNft`, `MockNft::transfer` actually asserts the caller
+/// owns the token and moves it, so a test can verify ownership genuinely
+/// changed, not just that the trade's own status field flipped (#552).
+fn new_funded_trade(
+    env: &Env,
+    client: &MarketplaceSettlementClient<'static>,
+) -> (u64, Address, Address, Address, Address) {
+    use crate::types::{NFTItem, RoyaltyDistribution};
+
+    let initiator = Address::generate(env);
+    let counterparty = Address::generate(env);
+    let creator = Address::generate(env);
+    let dummy = RoyaltyDistribution {
+        creator_address: creator.clone(),
+        creator_percentage: 500,
+        seller_address: creator.clone(),
+        seller_percentage: 9000,
+        platform_address: creator.clone(),
+        platform_percentage: 500,
+        total_amount: 0,
+        amounts: soroban_sdk::Map::new(env),
+    };
+
+    let initiator_nft = env.register(MockNft, ());
+    MockNftClient::new(env, &initiator_nft).set_owner(&initiator);
+    let counterparty_nft = env.register(MockNft, ());
+    MockNftClient::new(env, &counterparty_nft).set_owner(&counterparty);
+
+    let mut i_nfts = soroban_sdk::Vec::new(env);
+    i_nfts.push_back(NFTItem {
+        nft_address: initiator_nft.clone(),
+        token_id: 1,
+        royalty_info: dummy.clone(),
+    });
+    let mut c_nfts = soroban_sdk::Vec::new(env);
+    c_nfts.push_back(NFTItem {
+        nft_address: counterparty_nft.clone(),
+        token_id: 1,
+        royalty_info: dummy,
+    });
+
+    let trade_id = client.create_trade(&initiator, &None, &i_nfts, &c_nfts, &3600u64);
+    client.accept_trade(&trade_id, &counterparty);
+
+    (
+        trade_id,
+        initiator,
+        counterparty,
+        initiator_nft,
+        counterparty_nft,
+    )
+}
+
+#[test]
+fn test_execute_trade_transfers_nft_ownership() {
+    let (env, _cid, client, _admin) = new_env();
+    let (trade_id, initiator, counterparty, initiator_nft, counterparty_nft) =
+        new_funded_trade(&env, &client);
+
+    client.execute_trade(&trade_id, &initiator);
+
+    // The whole point of #552: ownership on each NFT contract actually
+    // changed, not just the trade's own status field.
+    assert_eq!(
+        MockNftClient::new(&env, &initiator_nft).owner_of(&1),
+        counterparty,
+    );
+    assert_eq!(
+        MockNftClient::new(&env, &counterparty_nft).owner_of(&1),
+        initiator,
+    );
+}
+
+#[test]
+fn test_execute_trade_fails_without_leaving_executed_but_untransferred_state() {
+    let (env, cid, client, _admin) = new_env();
+    let (trade_id, initiator, counterparty, initiator_nft, counterparty_nft) =
+        new_funded_trade(&env, &client);
+
+    // Simulate the initiator no longer actually owning the NFT they staked —
+    // e.g. transferred it away through some other path after staking it here.
+    let someone_else = Address::generate(&env);
+    MockNftClient::new(&env, &initiator_nft).set_owner(&someone_else);
+
+    assert!(client.try_execute_trade(&trade_id, &initiator).is_err());
+
+    // Neither side's NFT moved, and the trade is still `Funded`, not
+    // `Executed` — a failed transfer must never leave the two inconsistent.
+    assert_eq!(
+        MockNftClient::new(&env, &initiator_nft).owner_of(&1),
+        someone_else,
+    );
+    assert_eq!(
+        MockNftClient::new(&env, &counterparty_nft).owner_of(&1),
+        counterparty,
+    );
+    env.as_contract(&cid, || {
+        let trade =
+            crate::storage::transaction_store::TradeTransactionStore::get(&env, trade_id).unwrap();
+        assert_eq!(trade.state, crate::types::TransactionState::Funded);
+    });
+}
+
 // ─── Bundle ───────────────────────────────────────────────────────────────────
 
 #[test]
@@ -2658,6 +2763,83 @@ fn test_execute_sale_with_native_xlm_distributes_proceeds_and_fees() {
     );
     assert_eq!(balances.balance(&cid), 0);
     assert_eq!(balances.balance(&admin), 25_000);
+}
+
+// ─── Platform fee withdrawal (#736) ─────────────────────────────────────────
+
+fn setup_accumulated_native_fees(
+    env: &Env,
+    cid: &Address,
+    client: &MarketplaceSettlementClient<'static>,
+    admin: &Address,
+) -> (Asset, token::Client<'static>, i128) {
+    let asset = Asset::NativeXLM;
+    let seller = Address::generate(env);
+    let buyer = Address::generate(env);
+    let creator = Address::generate(env);
+    let nft = env.register(MockNft, ());
+    reg(env, cid, &nft, &creator, admin, &asset);
+    MockNftClient::new(env, &nft).set_owner(&seller);
+
+    let sac = client.get_native_xlm_sac().unwrap();
+    token::StellarAssetClient::new(env, &sac).mint(&buyer, &1_000_000i128);
+    let balances: token::Client<'static> =
+        unsafe { core::mem::transmute(token::Client::new(env, &sac)) };
+
+    let id = client.create_sale(&seller, &nft, &1u64, &1_000_000i128, &asset, &86400u64);
+    client.execute_sale(&id, &buyer, &1_000_000i128);
+    let accumulated = client.get_accumulated_fees(&asset);
+    assert!(accumulated > 0);
+
+    (asset, balances, accumulated)
+}
+
+#[test]
+fn test_withdraw_platform_fees_succeeds_when_admin_and_recipient_differ() {
+    let (env, cid, client, admin) = new_env();
+    let treasury = Address::generate(&env);
+    let (asset, balances, accumulated) = setup_accumulated_native_fees(&env, &cid, &client, &admin);
+
+    // admin (the caller) withdraws to `treasury`, an address distinct from
+    // both admin and fee_config.fee_recipient — the old inner check
+    // (`fee_recipient != admin`) would have rejected this combination
+    // outright, since it required the caller itself to equal fee_recipient.
+    assert_eq!(
+        client.withdraw_platform_fees(&asset, &treasury, &admin),
+        accumulated
+    );
+    assert_eq!(balances.balance(&treasury), accumulated);
+    assert_eq!(client.get_accumulated_fees(&asset), 0);
+}
+
+#[test]
+fn test_withdraw_platform_fees_twice_in_a_row_fails_the_second_time() {
+    let (env, cid, client, admin) = new_env();
+    let (asset, _balances, _accumulated) =
+        setup_accumulated_native_fees(&env, &cid, &client, &admin);
+
+    client.withdraw_platform_fees(&asset, &admin, &admin);
+    // The balance was zeroed by the first withdrawal; an immediate second
+    // call has nothing left to withdraw.
+    assert_eq!(
+        client.try_withdraw_platform_fees(&asset, &admin, &admin),
+        Err(Ok(SettlementError::InsufficientFunds))
+    );
+}
+
+#[test]
+fn test_withdraw_platform_fees_rejects_non_admin_caller() {
+    let (env, cid, client, admin) = new_env();
+    let impostor = Address::generate(&env);
+    let (asset, _balances, _accumulated) =
+        setup_accumulated_native_fees(&env, &cid, &client, &admin);
+
+    assert_eq!(
+        client.try_withdraw_platform_fees(&asset, &impostor, &impostor),
+        Err(Ok(SettlementError::Unauthorized))
+    );
+    // Rejected before touching the balance.
+    assert!(client.get_accumulated_fees(&asset) > 0);
 }
 
 #[test]

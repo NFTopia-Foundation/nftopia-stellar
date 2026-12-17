@@ -3,6 +3,7 @@ import {
   Registry,
   Counter,
   Histogram,
+  Gauge,
   collectDefaultMetrics,
 } from 'prom-client';
 
@@ -67,10 +68,30 @@ const businessTransactionsSettledTotal = new Counter({
   registers: [registry],
 });
 
+const transactionReconciliationCorrectionsTotal = new Counter({
+  name: 'transaction_reconciliation_corrections_total',
+  help: 'Total number of transaction reconciliation corrections applied',
+  labelNames: ['from_state', 'to_state'],
+  registers: [registry],
+});
+
 const aiModerationJobsProcessedTotal = new Counter({
   name: 'ai_moderation_jobs_processed_total',
   help: 'Total number of ai-moderation queue jobs processed, by outcome',
-  labelNames: ['outcome'], // 'flagged' | 'clean' | 'skipped' | 'error'
+  labelNames: ['outcome'], // 'flagged' | 'below_threshold' | 'clean' | 'skipped' | 'error'
+  registers: [registry],
+});
+
+const aiModerationJobsExhaustedTotal = new Counter({
+  name: 'ai_moderation_jobs_exhausted_total',
+  help: 'Total number of ai-moderation jobs that exhausted all retry attempts',
+  registers: [registry],
+});
+
+const aiPlatformSpendUsd = new Gauge({
+  name: 'ai_platform_spend_usd',
+  help: 'Estimated aggregate AI spend in USD for the current reporting window',
+  labelNames: ['window', 'tool_set'],
   registers: [registry],
 });
 
@@ -218,8 +239,24 @@ export class PrometheusService {
     }
   }
 
+  incrementTransactionReconciliationCorrection(
+    fromState: string,
+    toState: string,
+  ): void {
+    try {
+      transactionReconciliationCorrectionsTotal.inc({
+        from_state: fromState,
+        to_state: toState,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Failed to increment transaction_reconciliation_corrections_total: ${error}`,
+      );
+    }
+  }
+
   incrementAiModerationJobProcessed(
-    outcome: 'flagged' | 'clean' | 'skipped' | 'error',
+    outcome: 'flagged' | 'below_threshold' | 'clean' | 'skipped' | 'error',
   ): void {
     try {
       aiModerationJobsProcessedTotal.inc({ outcome });
@@ -227,6 +264,28 @@ export class PrometheusService {
       this.logger.warn(
         `Failed to increment ai_moderation_jobs_processed_total: ${error}`,
       );
+    }
+  }
+
+  incrementAiModerationJobsExhausted(): void {
+    try {
+      aiModerationJobsExhaustedTotal.inc();
+    } catch (error) {
+      this.logger.warn(
+        `Failed to increment ai_moderation_jobs_exhausted_total: ${error}`,
+      );
+    }
+  }
+
+  setAiPlatformSpendUsd(
+    window: 'daily' | 'monthly',
+    toolSet: string,
+    value: number,
+  ): void {
+    try {
+      aiPlatformSpendUsd.set({ window, tool_set: toolSet }, value);
+    } catch (error) {
+      this.logger.warn(`Failed to set ai_platform_spend_usd: ${error}`);
     }
   }
 
