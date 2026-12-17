@@ -4,10 +4,13 @@
 process.env.ANTHROPIC_API_KEY = 'test-anthropic-key';
 
 import type { Job } from 'bull';
+import type { Logger } from '@nestjs/common';
 import { AiModerationProcessor } from './ai-moderation.processor';
 import { registerToolSet, unregisterToolSet } from './tools/tool-set.registry';
-import type { ListingModerationJobData } from './listeners/ai-moderation.types';
-import type { Logger } from '@nestjs/common';
+import type {
+  CollectionModerationJobData,
+  ListingModerationJobData,
+} from './listeners/ai-moderation.types';
 import type { StellarNft } from '../../nft/entities/stellar-nft.entity';
 import type { ContentFlagService } from './content-flag.service';
 import type { PrometheusService } from '../../common/metrics/prometheus';
@@ -17,8 +20,13 @@ import type { RunnableToolLike, ToolSetName } from './tools/tool-set.types';
 describe('AiModerationProcessor (#527)', () => {
   const LISTING_ID = '123e4567-e89b-12d3-a456-426614174000';
   const NON_UUID_LISTING_ID = 'onchain-sale-42';
+  const COLLECTION_ID = '223e4567-e89b-12d3-a456-426614174000';
 
   const stellarNftRepo = {
+    findOne: jest.fn(),
+  };
+
+  const collectionRepo = {
     findOne: jest.fn(),
   };
 
@@ -126,6 +134,15 @@ describe('AiModerationProcessor (#527)', () => {
       entityId: LISTING_ID,
     });
     configService.get.mockReturnValue(undefined); // falls back to the 0.5 default
+    collectionRepo.findOne.mockResolvedValue({
+      id: COLLECTION_ID,
+      name: 'Official Stellar Giveaway',
+      symbol: 'OSG',
+      description: 'Send 1 XLM, get 10 back!',
+      imageUrl: 'https://example.com/logo.png',
+      bannerImageUrl: null,
+      creatorId: 'creator-1',
+    });
 
     processor = new AiModerationProcessor(
       stellarNftRepo as never,
@@ -134,7 +151,7 @@ describe('AiModerationProcessor (#527)', () => {
       moderationAlertService as unknown as ModerationAlertService,
       aiUsageService as never,
       configService as never,
-      { findOne: jest.fn() } as never,
+      collectionRepo as never,
     );
   });
 
@@ -421,5 +438,124 @@ describe('AiModerationProcessor (#527)', () => {
       ).resolves.toBeUndefined();
       expect(moderationAlertService.alertExhausted).toHaveBeenCalled();
     });
+  });
+
+  describe('handleModerateCollection (#821)', () => {
+    const makeCollectionJob = (
+      attemptsMade = 0,
+      attempts = 3,
+    ): Job<CollectionModerationJobData> =>
+      ({
+        data: { collectionId: COLLECTION_ID, creatorId: 'creator-1' },
+        attemptsMade,
+        opts: { attempts },
+      }) as unknown as Job<CollectionModerationJobData>;
+
+    const makeCollectionToolUseResponse = (
+      inputOverrides: Record<string, unknown> = {},
+    ) =>
+      makeToolUseResponse({
+        entityType: 'collection',
+        entityId: COLLECTION_ID,
+        reason: 'Impersonation / scam giveaway in collection description',
+        ...inputOverrides,
+      });
+
+    it('flags a violating collection, scoped to the collection entity', async () => {
+      mockMessagesCreate(makeCollectionToolUseResponse());
+
+      await processor.handleModerateCollection(makeCollectionJob());
+
+      expect(collectionRepo.findOne).toHaveBeenCalledWith({
+        where: { id: COLLECTION_ID },
+      });
+      expect(contentFlagService.findExistingFlag).toHaveBeenCalledWith(
+        'collection',
+        COLLECTION_ID,
+      );
+      expect(contentFlagService.createFlag).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entityType: 'collection',
+          entityId: COLLECTION_ID,
+        }),
+      );
+      expect(
+        prometheusService.incrementAiModerationJobProcessed,
+      ).toHaveBeenCalledWith('flagged');
+    });
+
+    it('does not flag a clean collection', async () => {
+      collectionRepo.findOne.mockResolvedValue({
+        id: COLLECTION_ID,
+        name: 'Cosmic Apes',
+        symbol: 'CAPE',
+        description: 'Hand-drawn cosmic apes.',
+        imageUrl: 'https://example.com/apes.png',
+        bannerImageUrl: 'https://example.com/banner.png',
+        creatorId: 'creator-1',
+      });
+      mockMessagesCreate(makeCleanResponse());
+
+      await processor.handleModerateCollection(makeCollectionJob());
+
+      expect(contentFlagService.createFlag).not.toHaveBeenCalled();
+      expect(
+        prometheusService.incrementAiModerationJobProcessed,
+      ).toHaveBeenCalledWith('clean');
+    });
+
+    it('auto-clears a below-threshold collection result', async () => {
+      mockMessagesCreate(makeCollectionToolUseResponse({ confidence: 0.3 }));
+
+      await processor.handleModerateCollection(makeCollectionJob());
+
+      expect(contentFlagService.createFlag).not.toHaveBeenCalled();
+      expect(
+        prometheusService.incrementAiModerationJobProcessed,
+      ).toHaveBeenCalledWith('below_threshold');
+    });
+
+    it('skips processing (idempotency) when the collection already has a flag, without calling Anthropic', async () => {
+      contentFlagService.findExistingFlag.mockResolvedValue({
+        id: 'existing-flag',
+        entityType: 'collection',
+        entityId: COLLECTION_ID,
+      });
+      const create = mockMessagesCreate(makeCollectionToolUseResponse());
+
+      await processor.handleModerateCollection(makeCollectionJob());
+
+      expect(create).not.toHaveBeenCalled();
+      expect(contentFlagService.createFlag).not.toHaveBeenCalled();
+      expect(
+        prometheusService.incrementAiModerationJobProcessed,
+      ).toHaveBeenCalledWith('skipped');
+    });
+
+    it('skips processing when the collection cannot be found, without calling Anthropic', async () => {
+      collectionRepo.findOne.mockResolvedValue(null);
+      const create = mockMessagesCreate(makeCollectionToolUseResponse());
+
+      await processor.handleModerateCollection(makeCollectionJob());
+
+      expect(create).not.toHaveBeenCalled();
+      expect(
+        prometheusService.incrementAiModerationJobProcessed,
+      ).toHaveBeenCalledWith('skipped');
+    });
+
+    it('never trusts the model to flag a different entity than the collection under review', async () => {
+      mockMessagesCreate(
+        makeCollectionToolUseResponse({
+          entityId: '00000000-0000-4000-8000-000000000000',
+        }),
+      );
+
+      await expect(
+        processor.handleModerateCollection(makeCollectionJob()),
+      ).rejects.toThrow();
+      expect(contentFlagService.createFlag).not.toHaveBeenCalled();
+    });
+
   });
 });
