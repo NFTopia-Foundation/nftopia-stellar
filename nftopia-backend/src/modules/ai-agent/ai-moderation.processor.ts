@@ -19,7 +19,6 @@ import {
   AI_MODERATION_QUEUE_NAME,
   MODERATE_COLLECTION_JOB,
   MODERATE_LISTING_JOB,
-  type AiModerationJobData,
   type CollectionModerationJobData,
   type ListingModerationJobData,
 } from './listeners/ai-moderation.types';
@@ -367,7 +366,10 @@ export class AiModerationProcessor {
    * Applies to collection jobs too (#821).
    */
   @OnQueueFailed()
-  async onFailed(job: Job<AiModerationJobData>, err: Error): Promise<void> {
+  async onFailed(
+    job: Job<ListingModerationJobData> | Job<CollectionModerationJobData>,
+    err: Error,
+  ): Promise<void> {
     const entityType: 'listing' | 'collection' =
       'collectionId' in job.data ? 'collection' : 'listing';
     const entityId =

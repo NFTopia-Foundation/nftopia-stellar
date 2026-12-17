@@ -7,7 +7,6 @@ import type { Job } from 'bull';
 import { AiModerationProcessor } from './ai-moderation.processor';
 import { registerToolSet, unregisterToolSet } from './tools/tool-set.registry';
 import type {
-  AiModerationJobData,
   CollectionModerationJobData,
   ListingModerationJobData,
 } from './listeners/ai-moderation.types';
@@ -489,7 +488,7 @@ describe('AiModerationProcessor (#527)', () => {
 
       await processor.handleModerateCollection(makeCollectionJob());
 
-      const request = create.mock.calls[0][0] as {
+      const request = create.mock.calls[0][0] as unknown as {
         messages: Array<{ content: string }>;
       };
       expect(request.messages[0].content).toContain(
@@ -582,7 +581,7 @@ describe('AiModerationProcessor (#527)', () => {
       moderationAlertService.alertExhausted.mockResolvedValue(undefined);
 
       await processor.onFailed(
-        makeCollectionJob(3, 3) as unknown as Job<AiModerationJobData>,
+        makeCollectionJob(3, 3),
         new Error('anthropic 529'),
       );
 

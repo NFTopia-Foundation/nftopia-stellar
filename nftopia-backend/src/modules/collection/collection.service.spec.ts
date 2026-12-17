@@ -574,7 +574,9 @@ describe('CollectionService', () => {
       ['description', { description: 'New description' }],
       ['imageUrl', { imageUrl: 'https://example.com/new.png' }],
       ['bannerImageUrl', { bannerImageUrl: 'https://example.com/banner.png' }],
-    ])('emits collection.updated when %s changes', async (_field, dto) => {
+    ] as Array<[string, Record<string, string>]>)(
+      'emits collection.updated when %s changes',
+      async (_field, dto) => {
       const collection = makeCollection();
       mockCollectionRepository.findOne.mockResolvedValue(collection);
       mockCollectionRepository.save.mockImplementation(
@@ -583,11 +585,15 @@ describe('CollectionService', () => {
 
       await service.update('collection-1', dto, 'creator-1');
 
-      expect(mockEventEmitter.emit).toHaveBeenCalledWith('collection.updated', {
-        collectionId: 'collection-1',
-        creatorId: 'creator-1',
-      });
-    });
+        expect(mockEventEmitter.emit).toHaveBeenCalledWith(
+          'collection.updated',
+          {
+            collectionId: 'collection-1',
+            creatorId: 'creator-1',
+          },
+        );
+      },
+    );
 
     it('does not emit collection.updated when moderated fields are unchanged', async () => {
       const collection = makeCollection();

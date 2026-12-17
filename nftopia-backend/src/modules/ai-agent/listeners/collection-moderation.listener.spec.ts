@@ -1,8 +1,6 @@
 import { CollectionModerationListener } from './collection-moderation.listener';
-import {
-  MODERATE_COLLECTION_JOB,
-  CollectionModerationEvent,
-} from './ai-moderation.types';
+import { MODERATE_COLLECTION_JOB } from './ai-moderation.types';
+import type { CollectionModerationEvent } from './ai-moderation.types';
 
 describe('CollectionModerationListener (#821)', () => {
   let listener: CollectionModerationListener;
