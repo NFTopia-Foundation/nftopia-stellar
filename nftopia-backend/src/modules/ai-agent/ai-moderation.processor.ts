@@ -427,7 +427,7 @@ export class AiModerationProcessor {
       });
     } catch (flagErr) {
       this.logger.error(
-        `Failed to record moderation_failed flag for ${entityType}=${entityId}: ${(flagErr as Error).message}`,
+        `Failed to record moderation_failed flag for ${entityType}=${entityId}: ${flagErr instanceof Error ? flagErr.message : String(flagErr)}`,
       );
     }
   }

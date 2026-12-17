@@ -488,7 +488,7 @@ describe('AiModerationProcessor (#527)', () => {
 
       await processor.handleModerateCollection(makeCollectionJob());
 
-      const request = create.mock.calls[0][0] as unknown as {
+      const request = (create.mock.calls[0] as unknown[])[0] as {
         messages: Array<{ content: string }>;
       };
       expect(request.messages[0].content).toContain(
@@ -576,8 +576,6 @@ describe('AiModerationProcessor (#527)', () => {
     });
 
     it('on exhausted retries, flags the collection moderation_failed and alerts', async () => {
-      const logger = (processor as unknown as { logger: object }).logger;
-      jest.spyOn(logger as never, 'error').mockImplementation();
       moderationAlertService.alertExhausted.mockResolvedValue(undefined);
 
       await processor.onFailed(
