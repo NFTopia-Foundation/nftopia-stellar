@@ -6,17 +6,26 @@ process.env.ANTHROPIC_API_KEY = 'test-anthropic-key';
 import type { Job } from 'bull';
 import { AiModerationProcessor } from './ai-moderation.processor';
 import { registerToolSet, unregisterToolSet } from './tools/tool-set.registry';
-import type { AiModerationJobData } from './listeners/ai-moderation.types';
+import type {
+  AiModerationJobData,
+  CollectionModerationJobData,
+} from './listeners/ai-moderation.types';
 import type { StellarNft } from '../../nft/entities/stellar-nft.entity';
 import type { ContentFlagService } from './content-flag.service';
 import type { PrometheusService } from '../../common/metrics/prometheus';
+import type { ModerationAlertService } from './moderation-alert.service';
 import type { RunnableToolLike, ToolSetName } from './tools/tool-set.types';
 
 describe('AiModerationProcessor (#527)', () => {
   const LISTING_ID = '123e4567-e89b-12d3-a456-426614174000';
   const NON_UUID_LISTING_ID = 'onchain-sale-42';
+  const COLLECTION_ID = '223e4567-e89b-12d3-a456-426614174000';
 
   const stellarNftRepo = {
+    findOne: jest.fn(),
+  };
+
+  const collectionRepo = {
     findOne: jest.fn(),
   };
 
@@ -27,6 +36,19 @@ describe('AiModerationProcessor (#527)', () => {
 
   const prometheusService = {
     incrementAiModerationJobProcessed: jest.fn(),
+    incrementAiModerationJobsExhausted: jest.fn(),
+  };
+
+  const moderationAlertService = {
+    alertExhausted: jest.fn(),
+  };
+
+  const aiUsageService = {
+    recordUsage: jest.fn().mockResolvedValue(undefined),
+  };
+
+  const configService = {
+    get: jest.fn(),
   };
 
   let processor: AiModerationProcessor;
@@ -110,11 +132,25 @@ describe('AiModerationProcessor (#527)', () => {
       entityType: 'listing',
       entityId: LISTING_ID,
     });
+    configService.get.mockReturnValue(undefined); // falls back to the 0.5 default
+    collectionRepo.findOne.mockResolvedValue({
+      id: COLLECTION_ID,
+      name: 'Official Stellar Giveaway',
+      symbol: 'OSG',
+      description: 'Send 1 XLM, get 10 back!',
+      imageUrl: 'https://example.com/logo.png',
+      bannerImageUrl: null,
+      creatorId: 'creator-1',
+    });
 
     processor = new AiModerationProcessor(
       stellarNftRepo as never,
       contentFlagService as unknown as ContentFlagService,
       prometheusService as unknown as PrometheusService,
+      moderationAlertService as unknown as ModerationAlertService,
+      aiUsageService as never,
+      configService as never,
+      collectionRepo as never,
     );
   });
 
@@ -129,6 +165,43 @@ describe('AiModerationProcessor (#527)', () => {
     expect(
       prometheusService.incrementAiModerationJobProcessed,
     ).toHaveBeenCalledWith('flagged');
+  });
+
+  it('auto-clears a below-threshold result instead of flagging it (#642)', async () => {
+    mockMessagesCreate(makeToolUseResponse({ confidence: 0.3 }));
+
+    await processor.handleModerateListing(makeJob());
+
+    expect(contentFlagService.createFlag).not.toHaveBeenCalled();
+    expect(
+      prometheusService.incrementAiModerationJobProcessed,
+    ).toHaveBeenCalledWith('below_threshold');
+  });
+
+  it('flags a result exactly at the configured threshold (#642)', async () => {
+    configService.get.mockReturnValue('0.9');
+    mockMessagesCreate(makeToolUseResponse({ confidence: 0.9 }));
+
+    await processor.handleModerateListing(makeJob());
+
+    expect(contentFlagService.createFlag).toHaveBeenCalled();
+    expect(
+      prometheusService.incrementAiModerationJobProcessed,
+    ).toHaveBeenCalledWith('flagged');
+  });
+
+  it('getConfidenceThreshold reads AI_MODERATION_CONFIDENCE_THRESHOLD, falling back to the sane default for an invalid value (#642)', () => {
+    configService.get.mockReturnValue('0.75');
+    expect(processor.getConfidenceThreshold()).toBe(0.75);
+
+    configService.get.mockReturnValue('not-a-number');
+    expect(processor.getConfidenceThreshold()).toBe(0.5);
+
+    configService.get.mockReturnValue(1.5); // out of [0, 1] range
+    expect(processor.getConfidenceThreshold()).toBe(0.5);
+
+    configService.get.mockReturnValue(undefined);
+    expect(processor.getConfidenceThreshold()).toBe(0.5);
   });
 
   it('does not flag a clean listing (no tool_use block in the response)', async () => {
@@ -275,6 +348,254 @@ describe('AiModerationProcessor (#527)', () => {
       expect(
         prometheusService.incrementAiModerationJobProcessed,
       ).toHaveBeenCalledWith('clean');
+    });
+  });
+  describe('onFailed — retryable vs. exhausted (#748)', () => {
+    let errorSpy: jest.SpyInstance;
+    let warnSpy: jest.SpyInstance;
+
+    beforeEach(() => {
+      const logger = (processor as unknown as { logger: object }).logger;
+      errorSpy = jest.spyOn(logger as never, 'error').mockImplementation();
+      warnSpy = jest.spyOn(logger as never, 'warn').mockImplementation();
+      contentFlagService.findExistingFlag.mockResolvedValue(null);
+      contentFlagService.createFlag.mockResolvedValue({ id: 'flag-1' });
+      moderationAlertService.alertExhausted.mockResolvedValue(undefined);
+    });
+
+    it.each([1, 2])(
+      'attempt %i of 3: no "permanently failed" log, metric, flag or alert',
+      async (attemptsMade) => {
+        await processor.onFailed(
+          makeJob({}, attemptsMade, 3),
+          new Error('anthropic 529'),
+        );
+
+        expect(errorSpy).not.toHaveBeenCalledWith(
+          expect.stringContaining('permanently failed'),
+        );
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining('retry scheduled'),
+        );
+        expect(
+          prometheusService.incrementAiModerationJobsExhausted,
+        ).not.toHaveBeenCalled();
+        expect(contentFlagService.createFlag).not.toHaveBeenCalled();
+        expect(moderationAlertService.alertExhausted).not.toHaveBeenCalled();
+      },
+    );
+
+    it('attempt 3 of 3: logs, increments the counter, alerts, and flags the listing for admins', async () => {
+      await processor.onFailed(makeJob({}, 3, 3), new Error('anthropic 529'));
+
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('permanently failed'),
+      );
+      expect(
+        prometheusService.incrementAiModerationJobsExhausted,
+      ).toHaveBeenCalledTimes(1);
+      expect(moderationAlertService.alertExhausted).toHaveBeenCalledWith(
+        LISTING_ID,
+        'anthropic 529',
+      );
+      expect(contentFlagService.createFlag).toHaveBeenCalledTimes(1);
+      const [flagInput] = contentFlagService.createFlag.mock.calls[0] as [
+        { entityType: string; entityId: string; reason: string },
+      ];
+      expect(flagInput.entityType).toBe('listing');
+      expect(flagInput.entityId).toBe(LISTING_ID);
+      expect(flagInput.reason).toMatch(/^moderation_failed:/);
+    });
+
+    it('does not create a duplicate flag when the listing already has one', async () => {
+      contentFlagService.findExistingFlag.mockResolvedValue({ id: 'old' });
+
+      await processor.onFailed(makeJob({}, 3, 3), new Error('boom'));
+
+      expect(contentFlagService.createFlag).not.toHaveBeenCalled();
+      expect(moderationAlertService.alertExhausted).toHaveBeenCalled();
+    });
+
+    it('skips the flag for a non-UUID listing but still counts and alerts', async () => {
+      await processor.onFailed(
+        makeJob({ listingId: NON_UUID_LISTING_ID }, 3, 3),
+        new Error('boom'),
+      );
+
+      expect(contentFlagService.createFlag).not.toHaveBeenCalled();
+      expect(
+        prometheusService.incrementAiModerationJobsExhausted,
+      ).toHaveBeenCalledTimes(1);
+      expect(moderationAlertService.alertExhausted).toHaveBeenCalled();
+    });
+
+    it('still alerts when persisting the flag fails (handler never throws)', async () => {
+      contentFlagService.createFlag.mockRejectedValue(new Error('db down'));
+
+      await expect(
+        processor.onFailed(makeJob({}, 3, 3), new Error('boom')),
+      ).resolves.toBeUndefined();
+      expect(moderationAlertService.alertExhausted).toHaveBeenCalled();
+    });
+  });
+
+  describe('handleModerateCollection (#821)', () => {
+    const makeCollectionJob = (
+      attemptsMade = 0,
+      attempts = 3,
+    ): Job<CollectionModerationJobData> =>
+      ({
+        data: { collectionId: COLLECTION_ID, creatorId: 'creator-1' },
+        attemptsMade,
+        opts: { attempts },
+      }) as unknown as Job<CollectionModerationJobData>;
+
+    const makeCollectionToolUseResponse = (
+      inputOverrides: Record<string, unknown> = {},
+    ) =>
+      makeToolUseResponse({
+        entityType: 'collection',
+        entityId: COLLECTION_ID,
+        reason: 'Impersonation / scam giveaway in collection description',
+        ...inputOverrides,
+      });
+
+    it('flags a violating collection, scoped to the collection entity', async () => {
+      mockMessagesCreate(makeCollectionToolUseResponse());
+
+      await processor.handleModerateCollection(makeCollectionJob());
+
+      expect(collectionRepo.findOne).toHaveBeenCalledWith({
+        where: { id: COLLECTION_ID },
+      });
+      expect(contentFlagService.findExistingFlag).toHaveBeenCalledWith(
+        'collection',
+        COLLECTION_ID,
+      );
+      expect(contentFlagService.createFlag).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entityType: 'collection',
+          entityId: COLLECTION_ID,
+        }),
+      );
+      expect(
+        prometheusService.incrementAiModerationJobProcessed,
+      ).toHaveBeenCalledWith('flagged');
+    });
+
+    it('builds the prompt from the collection fields', async () => {
+      const create = mockMessagesCreate(makeCleanResponse());
+
+      await processor.handleModerateCollection(makeCollectionJob());
+
+      const request = create.mock.calls[0][0] as {
+        messages: Array<{ content: string }>;
+      };
+      expect(request.messages[0].content).toContain(
+        'Official Stellar Giveaway',
+      );
+      expect(request.messages[0].content).toContain(
+        'Send 1 XLM, get 10 back!',
+      );
+      expect(request.messages[0].content).toContain(
+        'https://example.com/logo.png',
+      );
+    });
+
+    it('does not flag a clean collection', async () => {
+      collectionRepo.findOne.mockResolvedValue({
+        id: COLLECTION_ID,
+        name: 'Cosmic Apes',
+        symbol: 'CAPE',
+        description: 'Hand-drawn cosmic apes.',
+        imageUrl: 'https://example.com/apes.png',
+        bannerImageUrl: 'https://example.com/banner.png',
+        creatorId: 'creator-1',
+      });
+      mockMessagesCreate(makeCleanResponse());
+
+      await processor.handleModerateCollection(makeCollectionJob());
+
+      expect(contentFlagService.createFlag).not.toHaveBeenCalled();
+      expect(
+        prometheusService.incrementAiModerationJobProcessed,
+      ).toHaveBeenCalledWith('clean');
+    });
+
+    it('auto-clears a below-threshold collection result', async () => {
+      mockMessagesCreate(makeCollectionToolUseResponse({ confidence: 0.3 }));
+
+      await processor.handleModerateCollection(makeCollectionJob());
+
+      expect(contentFlagService.createFlag).not.toHaveBeenCalled();
+      expect(
+        prometheusService.incrementAiModerationJobProcessed,
+      ).toHaveBeenCalledWith('below_threshold');
+    });
+
+    it('skips processing (idempotency) when the collection already has a flag, without calling Anthropic', async () => {
+      contentFlagService.findExistingFlag.mockResolvedValue({
+        id: 'existing-flag',
+        entityType: 'collection',
+        entityId: COLLECTION_ID,
+      });
+      const create = mockMessagesCreate(makeCollectionToolUseResponse());
+
+      await processor.handleModerateCollection(makeCollectionJob());
+
+      expect(create).not.toHaveBeenCalled();
+      expect(contentFlagService.createFlag).not.toHaveBeenCalled();
+      expect(
+        prometheusService.incrementAiModerationJobProcessed,
+      ).toHaveBeenCalledWith('skipped');
+    });
+
+    it('skips processing when the collection cannot be found, without calling Anthropic', async () => {
+      collectionRepo.findOne.mockResolvedValue(null);
+      const create = mockMessagesCreate(makeCollectionToolUseResponse());
+
+      await processor.handleModerateCollection(makeCollectionJob());
+
+      expect(create).not.toHaveBeenCalled();
+      expect(
+        prometheusService.incrementAiModerationJobProcessed,
+      ).toHaveBeenCalledWith('skipped');
+    });
+
+    it('never trusts the model to flag a different entity than the collection under review', async () => {
+      mockMessagesCreate(
+        makeCollectionToolUseResponse({
+          entityId: '00000000-0000-4000-8000-000000000000',
+        }),
+      );
+
+      await expect(
+        processor.handleModerateCollection(makeCollectionJob()),
+      ).rejects.toThrow();
+      expect(contentFlagService.createFlag).not.toHaveBeenCalled();
+    });
+
+    it('on exhausted retries, flags the collection moderation_failed and alerts', async () => {
+      const logger = (processor as unknown as { logger: object }).logger;
+      jest.spyOn(logger as never, 'error').mockImplementation();
+      moderationAlertService.alertExhausted.mockResolvedValue(undefined);
+
+      await processor.onFailed(
+        makeCollectionJob(3, 3) as unknown as Job<AiModerationJobData>,
+        new Error('anthropic 529'),
+      );
+
+      expect(contentFlagService.createFlag).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entityType: 'collection',
+          entityId: COLLECTION_ID,
+          reason: expect.stringMatching(/^moderation_failed:/),
+        }),
+      );
+      expect(moderationAlertService.alertExhausted).toHaveBeenCalledWith(
+        `collection:${COLLECTION_ID}`,
+        'anthropic 529',
+      );
     });
   });
 });

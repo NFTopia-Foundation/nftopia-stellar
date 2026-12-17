@@ -17,7 +17,7 @@ import type { ListingCreatedEvent } from './ai-moderation.types';
  * failing for the same reason. removeOnFail is kept (not cleared) so an
  * exhausted job stays inspectable, matching email.service.ts's convention.
  */
-const MODERATION_JOB_OPTIONS = {
+export const MODERATION_JOB_OPTIONS = {
   attempts: 3,
   backoff: { type: 'exponential' as const, delay: 5000 },
   removeOnComplete: true,
