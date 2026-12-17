@@ -14,7 +14,9 @@ describe('AiUsageService', () => {
     addSelect: jest.fn().mockReturnThis(),
     where: jest.fn().mockReturnThis(),
     andWhere: jest.fn().mockReturnThis(),
+    groupBy: jest.fn().mockReturnThis(),
     getRawOne: jest.fn(),
+    getRawMany: jest.fn(),
   };
 
   const usageRepo = {
@@ -64,6 +66,7 @@ describe('AiUsageService', () => {
       totalTokens: '0',
       estimatedCostUsd: '0',
     });
+    queryBuilder.getRawMany.mockResolvedValue([]);
     overrideRepo.findOne.mockResolvedValue(null);
     overrideRepo.delete.mockResolvedValue(undefined);
 
@@ -87,6 +90,14 @@ describe('AiUsageService', () => {
       expect(usageRepo.save).toHaveBeenCalled();
     });
 
+    it('records system usage with its tool-set attribution', async () => {
+      await service.recordUsage(null, 'claude-opus-5', 10, 5, 'moderation');
+
+      expect(usageRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: null, toolSet: 'moderation' }),
+      );
+    });
+
     it('computes cost from both input and output tokens', async () => {
       await service.recordUsage(
         'user-1',
@@ -107,6 +118,21 @@ describe('AiUsageService', () => {
       await expect(
         service.recordUsage('user-1', 'claude-opus-5', 100, 50),
       ).resolves.toBeUndefined();
+    });
+  });
+
+  describe('getPlatformSpend', () => {
+    it('aggregates spend by tool set and normalizes database decimals', async () => {
+      queryBuilder.getRawMany.mockResolvedValue([
+        { toolSet: 'chat', totalTokens: '120', estimatedCostUsd: '0.123456' },
+        { toolSet: 'moderation', totalTokens: '30', estimatedCostUsd: '0.045000' },
+      ]);
+
+      await expect(service.getPlatformSpend(new Date('2026-11-25T00:00:00Z'))).resolves.toEqual([
+        { toolSet: 'chat', totalTokens: 120, estimatedCostUsd: 0.123456 },
+        { toolSet: 'moderation', totalTokens: 30, estimatedCostUsd: 0.045 },
+      ]);
+      expect(queryBuilder.groupBy).toBeDefined();
     });
   });
 
@@ -425,6 +451,140 @@ describe('AiUsageService', () => {
       });
 
       await expect(service.getCapOverride('user-1')).resolves.toBeNull();
+    });
+  });
+
+  describe('per-user chat rate-limit overrides (#751)', () => {
+    it('setCapOverride persists rateLimitPoints, dropping invalid entries', async () => {
+      await service.setCapOverride('user-1', {
+        rateLimitPoints: {
+          'marketplace-assistant': 60,
+          'creator-copilot': 0,
+        },
+      });
+
+      expect(overrideRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          rateLimitPoints: { 'marketplace-assistant': 60 },
+        }),
+      );
+    });
+
+    it('setCapOverride stores null rateLimitPoints when none are given', async () => {
+      await service.setCapOverride('user-1', { dailyTokenCap: 5 });
+
+      expect(overrideRepo.save).toHaveBeenCalledWith(
+        expect.objectContaining({ rateLimitPoints: null }),
+      );
+    });
+
+    it('returns null for a user with no override (env default applies)', async () => {
+      await expect(
+        service.getRateLimitPointsOverride('user-1', 'marketplace-assistant'),
+      ).resolves.toBeNull();
+    });
+
+    it('returns the overridden points for the matching tool set only', async () => {
+      overrideRepo.findOne.mockResolvedValue({
+        userId: 'user-1',
+        rateLimitPoints: { 'marketplace-assistant': 60 },
+        expiresAt: null,
+      });
+
+      await expect(
+        service.getRateLimitPointsOverride('user-1', 'marketplace-assistant'),
+      ).resolves.toBe(60);
+      await expect(
+        service.getRateLimitPointsOverride('user-1', 'creator-copilot'),
+      ).resolves.toBeNull();
+    });
+
+    it('ignores the rate-limit override of an expired override', async () => {
+      overrideRepo.findOne.mockResolvedValue({
+        userId: 'user-1',
+        rateLimitPoints: { 'marketplace-assistant': 60 },
+        expiresAt: new Date(Date.now() - 1000),
+      });
+
+      await expect(
+        service.getRateLimitPointsOverride('user-1', 'marketplace-assistant'),
+      ).resolves.toBeNull();
+    });
+
+    it('caches lookups briefly instead of querying on every request', async () => {
+      overrideRepo.findOne.mockResolvedValue({
+        userId: 'user-1',
+        rateLimitPoints: { 'marketplace-assistant': 60 },
+        expiresAt: null,
+      });
+
+      await service.getRateLimitPointsOverride(
+        'user-1',
+        'marketplace-assistant',
+      );
+      await service.getRateLimitPointsOverride(
+        'user-1',
+        'marketplace-assistant',
+      );
+      await service.getRateLimitPointsOverride('user-1', 'creator-copilot');
+
+      expect(overrideRepo.findOne).toHaveBeenCalledTimes(1);
+    });
+
+    it('re-reads after the cache TTL elapses', async () => {
+      const nowSpy = jest.spyOn(Date, 'now');
+      try {
+        nowSpy.mockReturnValue(1_000_000);
+        await service.getRateLimitPointsOverride(
+          'user-1',
+          'marketplace-assistant',
+        );
+        nowSpy.mockReturnValue(1_000_000 + 30_001);
+        await service.getRateLimitPointsOverride(
+          'user-1',
+          'marketplace-assistant',
+        );
+        expect(overrideRepo.findOne).toHaveBeenCalledTimes(2);
+      } finally {
+        nowSpy.mockRestore();
+      }
+    });
+
+    it('clearing the override invalidates the cache so the default is restored immediately', async () => {
+      overrideRepo.findOne.mockResolvedValue({
+        userId: 'user-1',
+        rateLimitPoints: { 'marketplace-assistant': 60 },
+        expiresAt: null,
+      });
+      await expect(
+        service.getRateLimitPointsOverride('user-1', 'marketplace-assistant'),
+      ).resolves.toBe(60);
+
+      await service.clearCapOverride('user-1');
+      overrideRepo.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.getRateLimitPointsOverride('user-1', 'marketplace-assistant'),
+      ).resolves.toBeNull();
+    });
+
+    it('setting a new override invalidates the cache', async () => {
+      await expect(
+        service.getRateLimitPointsOverride('user-1', 'marketplace-assistant'),
+      ).resolves.toBeNull();
+
+      await service.setCapOverride('user-1', {
+        rateLimitPoints: { 'marketplace-assistant': 80 },
+      });
+      overrideRepo.findOne.mockResolvedValue({
+        userId: 'user-1',
+        rateLimitPoints: { 'marketplace-assistant': 80 },
+        expiresAt: null,
+      });
+
+      await expect(
+        service.getRateLimitPointsOverride('user-1', 'marketplace-assistant'),
+      ).resolves.toBe(80);
     });
   });
 
