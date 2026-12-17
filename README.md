@@ -215,6 +215,7 @@ Additional quality scripts:
 
 ## 🔐 Security and Operational Notes
 
+- **Smart-Contract Vulnerability Disclosure:** Please review [`nftopia-stellar/SECURITY.md`](nftopia-stellar/SECURITY.md) before reporting security issues in the Soroban contract workspace (and [`nftopia-stellar/docs/security-audit-tracking.md`](nftopia-stellar/docs/security-audit-tracking.md) for third-party audit tracking and the mainnet-readiness gate).
 - The backend supports Stellar wallet challenge verification and JWT-based protected routes.
 - Redis-backed guards are used for application-level rate limiting and cache TTL handling.
 - Pino logging redacts sensitive request headers such as authorization and cookies.
