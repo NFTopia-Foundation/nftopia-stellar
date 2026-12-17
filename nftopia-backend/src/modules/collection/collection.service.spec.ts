@@ -1,6 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Test, TestingModule } from '@nestjs/testing';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { User } from '../../users/user.entity';
 import { Nft } from '../nft/entities/nft.entity';
 import { CollectionService } from './collection.service';
@@ -71,6 +72,8 @@ describe('CollectionService', () => {
     createQueryBuilder: jest.fn(() => queryBuilder),
   };
 
+  const mockEventEmitter = { emit: jest.fn() };
+
   // Add mock for CollectionLikeRepository
   const mockCollectionLikeRepository = {
     findOne: jest.fn(),
@@ -108,6 +111,7 @@ describe('CollectionService', () => {
           provide: getRepositoryToken(CollectionLike),
           useValue: mockCollectionLikeRepository,
         },
+        { provide: EventEmitter2, useValue: mockEventEmitter },
       ],
     }).compile();
 
@@ -537,6 +541,80 @@ describe('CollectionService', () => {
         ),
       ).rejects.toThrow(BadRequestException);
       expect(mockCollectionRepository.save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('moderation events (#821)', () => {
+    it('emits collection.created after a successful create', async () => {
+      const collection = makeCollection();
+      mockUserRepository.exists.mockResolvedValue(true);
+      mockCollectionRepository.findOne.mockResolvedValue(null);
+      mockCollectionRepository.create.mockReturnValue(collection);
+      mockCollectionRepository.save.mockResolvedValue(collection);
+
+      await service.create(
+        {
+          contractAddress: 'C'.repeat(56),
+          name: 'NFTopia Genesis',
+          symbol: 'NFTG',
+          description: 'Genesis drop',
+          imageUrl: 'https://example.com/collection.png',
+        },
+        'creator-1',
+      );
+
+      expect(mockEventEmitter.emit).toHaveBeenCalledWith('collection.created', {
+        collectionId: 'collection-1',
+        creatorId: 'creator-1',
+      });
+    });
+
+    it.each([
+      ['name', { name: 'Renamed' }],
+      ['description', { description: 'New description' }],
+      ['imageUrl', { imageUrl: 'https://example.com/new.png' }],
+      ['bannerImageUrl', { bannerImageUrl: 'https://example.com/banner.png' }],
+    ])('emits collection.updated when %s changes', async (_field, dto) => {
+      const collection = makeCollection();
+      mockCollectionRepository.findOne.mockResolvedValue(collection);
+      mockCollectionRepository.save.mockImplementation(
+        (obj: Collection) => Promise.resolve(obj),
+      );
+
+      await service.update('collection-1', dto, 'creator-1');
+
+      expect(mockEventEmitter.emit).toHaveBeenCalledWith('collection.updated', {
+        collectionId: 'collection-1',
+        creatorId: 'creator-1',
+      });
+    });
+
+    it('does not emit collection.updated when moderated fields are unchanged', async () => {
+      const collection = makeCollection();
+      mockCollectionRepository.findOne.mockResolvedValue(collection);
+      mockCollectionRepository.save.mockImplementation(
+        (obj: Collection) => Promise.resolve(obj),
+      );
+
+      await service.update(
+        'collection-1',
+        { name: 'NFTopia Genesis', description: 'Genesis drop' },
+        'creator-1',
+      );
+
+      expect(mockEventEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('does not emit collection.updated for a symbol-only update', async () => {
+      const collection = makeCollection();
+      mockCollectionRepository.findOne.mockResolvedValue(collection);
+      mockCollectionRepository.save.mockImplementation(
+        (obj: Collection) => Promise.resolve(obj),
+      );
+
+      await service.update('collection-1', { symbol: 'NEW' }, 'creator-1');
+
+      expect(mockEventEmitter.emit).not.toHaveBeenCalled();
     });
   });
 
