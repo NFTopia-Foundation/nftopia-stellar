@@ -9,6 +9,7 @@ import { registerToolSet, unregisterToolSet } from './tools/tool-set.registry';
 import type {
   AiModerationJobData,
   CollectionModerationJobData,
+  ListingModerationJobData,
 } from './listeners/ai-moderation.types';
 import type { StellarNft } from '../../nft/entities/stellar-nft.entity';
 import type { ContentFlagService } from './content-flag.service';
@@ -54,10 +55,10 @@ describe('AiModerationProcessor (#527)', () => {
   let processor: AiModerationProcessor;
 
   const makeJob = (
-    overrides: Partial<AiModerationJobData> = {},
+    overrides: Partial<ListingModerationJobData> = {},
     attemptsMade = 0,
     attempts = 3,
-  ): Job<AiModerationJobData> =>
+  ): Job<ListingModerationJobData> =>
     ({
       data: {
         listingId: LISTING_ID,
@@ -68,7 +69,7 @@ describe('AiModerationProcessor (#527)', () => {
       },
       attemptsMade,
       opts: { attempts },
-    }) as unknown as Job<AiModerationJobData>;
+    }) as unknown as Job<ListingModerationJobData>;
 
   const makeNft = (
     overrides: Partial<{
