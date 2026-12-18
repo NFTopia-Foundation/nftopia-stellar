@@ -148,6 +148,7 @@ describe('listing.created -> ai-moderation queue -> ContentFlag (integration, #5
       { alertExhausted: jest.fn() } as unknown as ModerationAlertService,
       { recordUsage: jest.fn().mockResolvedValue(undefined) } as never,
       { get: jest.fn().mockReturnValue(undefined) } as never,
+      { findOne: jest.fn() } as never,
     );
   });
 
