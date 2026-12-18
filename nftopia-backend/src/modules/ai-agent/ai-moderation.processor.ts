@@ -25,7 +25,7 @@ import {
 } from './listeners/ai-moderation.types';
 import type { ToolLogger } from './tools/tool-set.types';
 
-const MODERATION_SYSTEM_PROMPT = `You are the NFTopia content moderation agent. Given an NFT \
+export const MODERATION_SYSTEM_PROMPT = `You are the NFTopia content moderation agent. Given an NFT \
 listing's name, description, and attributes, decide whether it violates platform policy: \
 prohibited or illegal content described in the text, scam or fraud indicators (e.g. \
 impersonation, fake giveaways, phishing links), or claimed intellectual property infringement. \
@@ -40,11 +40,11 @@ interface ModeratableNftContent {
   attributes: unknown;
 }
 
-function buildModerationPrompt(content: ModeratableNftContent): string {
+export function buildModerationPrompt(content: ModeratableNftContent): string {
   return `Review this NFT listing for policy violations:\n${JSON.stringify(content, null, 2)}`;
 }
 
-const COLLECTION_MODERATION_SYSTEM_PROMPT = `You are the NFTopia content moderation agent. Given an NFT \
+export const COLLECTION_MODERATION_SYSTEM_PROMPT = `You are the NFTopia content moderation agent. Given an NFT \
 collection's name, symbol, description, and image URLs, decide whether it violates platform policy: \
 prohibited or illegal content described in the text, scam or fraud indicators (e.g. \
 impersonation of another collection or brand, fake giveaways, phishing links), or claimed \
@@ -63,7 +63,7 @@ interface ModeratableCollectionContent {
   bannerImageUrl: string | null;
 }
 
-function buildCollectionModerationPrompt(
+export function buildCollectionModerationPrompt(
   content: ModeratableCollectionContent,
 ): string {
   return `Review this NFT collection for policy violations:\n${JSON.stringify(content, null, 2)}`;
@@ -309,9 +309,13 @@ export class AiModerationProcessor {
     const assessment = assessStopReason(response);
     if (assessment.outcome === 'refusal') {
       this.logger.warn(
-        `Listing ${listingId}: moderation model refused (category=${assessment.refusal?.category ?? 'unknown'}) — queuing for human review.`,
+        `${label} ${entityId}: moderation model refused (category=${assessment.refusal?.category ?? 'unknown'}) — queuing for human review.`,
       );
-      await this.recordModelRefusalFlag(listingId, assessment.refusal);
+      await this.recordModelRefusalFlag(
+        entityType,
+        entityId,
+        assessment.refusal,
+      );
       return;
     }
 
@@ -326,11 +330,11 @@ export class AiModerationProcessor {
         // via Bull is safer than marking it clean; exhausted retries are
         // already routed to human review by onFailed() (#748).
         this.logger.warn(
-          `Listing ${listingId}: moderation response was truncated at max_tokens before a verdict was produced — retrying.`,
+          `${label} ${entityId}: moderation response was truncated at max_tokens before a verdict was produced — retrying.`,
         );
         this.prometheusService.incrementAiModerationJobProcessed('error');
         throw new Error(
-          `Moderation response was truncated (max_tokens) before a verdict for listing=${listingId}`,
+          `Moderation response was truncated (max_tokens) before a verdict for ${entityType}=${entityId}`,
         );
       }
       this.logger.log(
@@ -389,13 +393,15 @@ export class AiModerationProcessor {
    * and logged rather than misreported as clean.
    */
   private async recordModelRefusalFlag(
-    listingId: string,
+    entityType: 'listing' | 'collection',
+    entityId: string,
     refusal: Parameters<typeof buildModelRefusalReason>[0],
   ): Promise<void> {
-    if (!isUUID(listingId)) {
+    const label = entityType === 'listing' ? 'Listing' : 'Collection';
+    if (!isUUID(entityId)) {
       this.logger.warn(
-        `Listing ${listingId}: moderation model refused, but its id is not a UUID ` +
-          '(likely an on-chain-only listing) — the model_refused flag cannot be recorded.',
+        `${label} ${entityId}: moderation model refused, but its id is not a UUID ` +
+          `(likely an on-chain-only ${entityType}) — the model_refused flag cannot be recorded.`,
       );
       this.prometheusService.incrementAiModerationJobProcessed('refused');
       return;
@@ -403,8 +409,8 @@ export class AiModerationProcessor {
 
     try {
       await this.contentFlagService.createFlag({
-        entityType: 'listing',
-        entityId: listingId,
+        entityType,
+        entityId,
         reason: buildModelRefusalReason(refusal),
         severity: 'high',
         confidence: 0,
@@ -412,7 +418,7 @@ export class AiModerationProcessor {
       this.prometheusService.incrementAiModerationJobProcessed('refused');
     } catch (err) {
       this.logger.error(
-        `Failed to record model_refused flag for listing=${listingId}: ${(err as Error).message}`,
+        `Failed to record model_refused flag for ${entityType}=${entityId}: ${(err as Error).message}`,
       );
       this.prometheusService.incrementAiModerationJobProcessed('error');
       throw err;

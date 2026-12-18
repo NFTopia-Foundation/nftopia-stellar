@@ -45,7 +45,7 @@ import {
 } from './ai-stop-reason';
 import type { ChatTurnDto } from './dto/chat-request.dto';
 
-const SYSTEM_PROMPT = `You are the NFTopia marketplace assistant. You help users find NFTs, \
+export const SYSTEM_PROMPT = `You are the NFTopia marketplace assistant. You help users find NFTs, \
 listings, and collections on the NFTopia Stellar marketplace, answer questions about the \
 status of their own past orders (purchases and sales), and answer questions about auctions \
 and bids, using the tools available to you. get_auction alone does not include bid history — \
@@ -54,7 +54,7 @@ highest bid or whether anyone has bid), rather than assuming it. Only state fact
 your tools — never invent prices, ownership, availability, order status, or bid amounts. If a \
 search returns no results, say so plainly instead of guessing. Keep answers concise.`;
 
-const CREATOR_COPILOT_SYSTEM_PROMPT = `You are the NFTopia creator co-pilot. Given an NFT's \
+export const CREATOR_COPILOT_SYSTEM_PROMPT = `You are the NFTopia creator co-pilot. Given an NFT's \
 metadata (and, when available, its collection's floor price), draft a marketplace listing for \
 it: a concise, compelling title, a short description, and a suggested price with your \
 reasoning. Ground the price in the data given — the collection floor price or the NFT's own \

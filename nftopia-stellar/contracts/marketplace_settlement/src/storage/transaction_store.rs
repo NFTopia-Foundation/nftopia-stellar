@@ -1,4 +1,5 @@
 use crate::error::SettlementError;
+use crate::storage::ttl::extend_instance_ttl;
 use crate::types::{BundleTransaction, SaleTransaction, TradeTransaction};
 use soroban_sdk::{symbol_short, Env, Map, Symbol, Vec};
 
@@ -22,6 +23,7 @@ impl SaleTransactionStore {
         let current_id: u64 = env.storage().instance().get(&NEXT_SALE_ID).unwrap_or(1);
         let next_id = current_id + 1;
         env.storage().instance().set(&NEXT_SALE_ID, &next_id);
+        extend_instance_ttl(env);
         current_id
     }
 
@@ -37,6 +39,7 @@ impl SaleTransactionStore {
         env.storage()
             .instance()
             .set(&SALE_TRANSACTIONS, &transactions);
+        extend_instance_ttl(env);
         Ok(())
     }
 
@@ -70,6 +73,7 @@ impl SaleTransactionStore {
         env.storage()
             .instance()
             .set(&SALE_TRANSACTIONS, &transactions);
+        extend_instance_ttl(env);
         Ok(())
     }
 
@@ -153,6 +157,7 @@ impl TradeTransactionStore {
         let current_id: u64 = env.storage().instance().get(&NEXT_TRADE_ID).unwrap_or(1);
         let next_id = current_id + 1;
         env.storage().instance().set(&NEXT_TRADE_ID, &next_id);
+        extend_instance_ttl(env);
         current_id
     }
 
@@ -168,6 +173,7 @@ impl TradeTransactionStore {
         env.storage()
             .instance()
             .set(&TRADE_TRANSACTIONS, &transactions);
+        extend_instance_ttl(env);
         Ok(())
     }
 
@@ -199,6 +205,7 @@ impl BundleTransactionStore {
         let current_id: u64 = env.storage().instance().get(&NEXT_BUNDLE_ID).unwrap_or(1);
         let next_id = current_id + 1;
         env.storage().instance().set(&NEXT_BUNDLE_ID, &next_id);
+        extend_instance_ttl(env);
         current_id
     }
 
@@ -214,6 +221,7 @@ impl BundleTransactionStore {
         env.storage()
             .instance()
             .set(&BUNDLE_TRANSACTIONS, &transactions);
+        extend_instance_ttl(env);
         Ok(())
     }
 

@@ -164,6 +164,65 @@ model actually calls `flag_content`.
 
 ---
 
+## Scenario-based tool-selection evals (#750)
+
+`tool-set.registry.spec.ts` and the per-tool `*.tools.spec.ts` files only
+check that a tool, once called, does the right thing — they mock the call
+itself rather than asking a real model to choose between tools. The eval
+harness under `../evals/` closes that gap: it sends realistic prompts
+through the exact `resolveToolSet()` path production uses and checks that
+the model actually calls the right tool with the right arguments (or, for
+the negative moderation cases, correctly calls nothing).
+
+### Running it
+
+```bash
+ANTHROPIC_API_KEY=sk-... npm run eval:ai
+```
+
+With no `ANTHROPIC_API_KEY` set, it prints a one-line notice and exits
+without making any API calls — it is **not** part of `npm test` (the file
+isn't named `*.spec.ts`, so Jest's `testRegex` never picks it up) and makes
+real, billed requests, so it's opt-in only.
+
+**Run it before merging a change to:** a tool set's system prompt
+(`SYSTEM_PROMPT`, `CREATOR_COPILOT_SYSTEM_PROMPT`,
+`MODERATION_SYSTEM_PROMPT`/`COLLECTION_MODERATION_SYSTEM_PROMPT`, all
+exported from `ai-agent.service.ts` / `ai-moderation.processor.ts` for
+exactly this purpose), a tool's `description`/`inputSchema` in any
+`*.tools.ts` file, or the model id `chat`/`chatStream`/moderation use — any
+of these can silently change which tool the model reaches for.
+
+### Layout
+
+- `../evals/types.ts` — the `EvalScenario` shape: a `toolSet`, a prompt (or,
+  for `moderation`, an `entity` the runner feeds through the same
+  `buildModerationPrompt`/`buildCollectionModerationPrompt` helpers
+  production uses), the tool call(s) expected, and optionally tool names
+  that must **not** be called.
+- `../evals/scenarios/*.json` — one file per tool set, ≥5 scenarios each.
+  `moderation.json` includes negative cases (clean/low-effort content that
+  must not be flagged) alongside positive ones, since over-flagging is as
+  much a regression as under-flagging.
+- `../evals/fixtures.ts` — builds the minimal stub `deps` each tool set
+  needs to resolve via `resolveToolSet` without a real database/Redis —
+  scoring only inspects which tool the model called and with what
+  arguments, not the tool's return value.
+- `../evals/run-evals.ts` — the runner (`npm run eval:ai`). For each
+  scenario it resolves the real tool set, sends one `messages.create` call
+  with the production system prompt and that tool set's tools, extracts the
+  model's `tool_use` blocks, and scores them against the scenario's
+  expectations. Prints a per-scenario pass/fail, a per-tool-set pass rate,
+  and exits non-zero if anything failed.
+
+### Adding a scenario
+
+Add an entry to the relevant `scenarios/*.json` file — no code changes
+needed unless the new case needs a fixture shape `fixtures.ts` doesn't
+support yet.
+
+---
+
 ## Rate limiting (#645)
 
 Two independently-configured, independently-tracked rate limits apply to

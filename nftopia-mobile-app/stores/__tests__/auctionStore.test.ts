@@ -445,7 +445,7 @@ describe('useAuctionStore', () => {
 
   describe('fetchBidHistory', () => {
     it('successfully fetches and stores bid history', async () => {
-      mockedApiClient.getBidHistory.mockResolvedValueOnce([mockBid]);
+      mockedApiClient.getBidHistory.mockResolvedValueOnce({ items: [mockBid] });
 
       await getStore().fetchBidHistory('auction-1');
 

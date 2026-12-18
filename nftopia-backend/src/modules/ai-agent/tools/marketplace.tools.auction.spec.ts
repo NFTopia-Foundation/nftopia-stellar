@@ -145,7 +145,7 @@ describe('marketplace.tools — auction tools (#489)', () => {
 
   describe('get_auction_bids', () => {
     it('calls AuctionService.getBids with the given auctionId', async () => {
-      auctionService.getBids.mockResolvedValue([]);
+      auctionService.getBids.mockResolvedValue({ items: [] });
 
       await getTool('get_auction_bids').run({ auctionId: 'auction-1' });
 
@@ -153,7 +153,7 @@ describe('marketplace.tools — auction tools (#489)', () => {
     });
 
     it('makes no other AuctionService call (read-only)', async () => {
-      auctionService.getBids.mockResolvedValue([]);
+      auctionService.getBids.mockResolvedValue({ items: [] });
 
       await getTool('get_auction_bids').run({ auctionId: 'auction-1' });
 
@@ -166,7 +166,7 @@ describe('marketplace.tools — auction tools (#489)', () => {
         { id: 'bid-2', amount: '150', createdAt: '2026-01-02T00:00:00Z' },
         { id: 'bid-1', amount: '100', createdAt: '2026-01-01T00:00:00Z' },
       ];
-      auctionService.getBids.mockResolvedValue(bids);
+      auctionService.getBids.mockResolvedValue({ items: bids });
 
       const result = await getTool('get_auction_bids').run({
         auctionId: 'auction-1',
