@@ -25,7 +25,7 @@ import {
 } from './listeners/ai-moderation.types';
 import type { ToolLogger } from './tools/tool-set.types';
 
-const MODERATION_SYSTEM_PROMPT = `You are the NFTopia content moderation agent. Given an NFT \
+export const MODERATION_SYSTEM_PROMPT = `You are the NFTopia content moderation agent. Given an NFT \
 listing's name, description, and attributes, decide whether it violates platform policy: \
 prohibited or illegal content described in the text, scam or fraud indicators (e.g. \
 impersonation, fake giveaways, phishing links), or claimed intellectual property infringement. \
@@ -40,11 +40,11 @@ interface ModeratableNftContent {
   attributes: unknown;
 }
 
-function buildModerationPrompt(content: ModeratableNftContent): string {
+export function buildModerationPrompt(content: ModeratableNftContent): string {
   return `Review this NFT listing for policy violations:\n${JSON.stringify(content, null, 2)}`;
 }
 
-const COLLECTION_MODERATION_SYSTEM_PROMPT = `You are the NFTopia content moderation agent. Given an NFT \
+export const COLLECTION_MODERATION_SYSTEM_PROMPT = `You are the NFTopia content moderation agent. Given an NFT \
 collection's name, symbol, description, and image URLs, decide whether it violates platform policy: \
 prohibited or illegal content described in the text, scam or fraud indicators (e.g. \
 impersonation of another collection or brand, fake giveaways, phishing links), or claimed \
@@ -63,7 +63,7 @@ interface ModeratableCollectionContent {
   bannerImageUrl: string | null;
 }
 
-function buildCollectionModerationPrompt(
+export function buildCollectionModerationPrompt(
   content: ModeratableCollectionContent,
 ): string {
   return `Review this NFT collection for policy violations:\n${JSON.stringify(content, null, 2)}`;

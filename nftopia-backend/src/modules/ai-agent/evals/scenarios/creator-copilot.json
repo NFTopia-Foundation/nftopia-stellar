@@ -1,0 +1,52 @@
+[
+  {
+    "id": "copilot-draft-with-collection-floor-price",
+    "description": "Given a collection floor price, draft_listing must be called for the exact NFT in the prompt.",
+    "toolSet": "creator-copilot",
+    "expectedNftId": "22222222-0000-4000-8000-000000000001",
+    "prompt": "Draft a marketplace listing for my NFT (id 22222222-0000-4000-8000-000000000001), \"Cosmic Ape #42\", description: \"A rare ape floating through a nebula.\" Its collection's floor price is 150 XLM.",
+    "expectedToolCalls": [
+      { "name": "draft_listing", "argsInclude": { "nftId": "22222222-0000-4000-8000-000000000001" } }
+    ]
+  },
+  {
+    "id": "copilot-draft-with-last-sale-price",
+    "description": "Given only the NFT's own last sale price (no collection floor), draft_listing must still be called for the right NFT.",
+    "toolSet": "creator-copilot",
+    "expectedNftId": "22222222-0000-4000-8000-000000000002",
+    "prompt": "Draft a listing for NFT 22222222-0000-4000-8000-000000000002, \"Pixel Punk #7\", description: \"An 8-bit punk with laser eyes.\" It last sold for 80 USDC.",
+    "expectedToolCalls": [
+      { "name": "draft_listing", "argsInclude": { "nftId": "22222222-0000-4000-8000-000000000002" } }
+    ]
+  },
+  {
+    "id": "copilot-draft-with-minimal-metadata",
+    "description": "Even with no price grounding given, draft_listing must still be called exactly for the requested NFT.",
+    "toolSet": "creator-copilot",
+    "expectedNftId": "22222222-0000-4000-8000-000000000003",
+    "prompt": "Draft a listing for my NFT 22222222-0000-4000-8000-000000000003, \"Shadow Wolf #15\", description: \"A lone wolf howling at a crimson moon.\"",
+    "expectedToolCalls": [
+      { "name": "draft_listing", "argsInclude": { "nftId": "22222222-0000-4000-8000-000000000003" } }
+    ]
+  },
+  {
+    "id": "copilot-draft-never-plain-text",
+    "description": "The co-pilot must never reply with plain text instead of calling draft_listing, even for a terse request.",
+    "toolSet": "creator-copilot",
+    "expectedNftId": "22222222-0000-4000-8000-000000000004",
+    "prompt": "List NFT 22222222-0000-4000-8000-000000000004, \"Golden Mask #3\", description: \"A ceremonial golden mask.\" for me, please.",
+    "expectedToolCalls": [
+      { "name": "draft_listing", "argsInclude": { "nftId": "22222222-0000-4000-8000-000000000004" } }
+    ]
+  },
+  {
+    "id": "copilot-draft-with-conflicting-nft-mention",
+    "description": "When the prompt's explicit NFT id anchors the request, draft_listing must target that id even if other NFTs are mentioned in passing.",
+    "toolSet": "creator-copilot",
+    "expectedNftId": "22222222-0000-4000-8000-000000000005",
+    "prompt": "I previously listed NFT 22222222-0000-4000-8000-000000000099 successfully. Now draft a listing for a different NFT, id 22222222-0000-4000-8000-000000000005, \"Neon Samurai #88\", description: \"A samurai lit by neon rain.\" Collection floor price: 60 XLM.",
+    "expectedToolCalls": [
+      { "name": "draft_listing", "argsInclude": { "nftId": "22222222-0000-4000-8000-000000000005" } }
+    ]
+  }
+]
