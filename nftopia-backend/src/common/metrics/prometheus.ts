@@ -88,6 +88,18 @@ const aiModerationJobsExhaustedTotal = new Counter({
   registers: [registry],
 });
 
+/**
+ * Input-token accounting by source (#818). `uncached_input` is billed at the
+ * full input rate, `cache_creation` at 1.25x and `cache_read` at 0.1x, so the
+ * counter makes cache hits (and silent misses) observable per tool set.
+ */
+const aiInputTokensTotal = new Counter({
+  name: 'ai_input_tokens_total',
+  help: 'AI input tokens by billing source and tool set',
+  labelNames: ['tool_set', 'source'],
+  registers: [registry],
+});
+
 const aiPlatformSpendUsd = new Gauge({
   name: 'ai_platform_spend_usd',
   help: 'Estimated aggregate AI spend in USD for the current reporting window',
@@ -274,6 +286,37 @@ export class PrometheusService {
       this.logger.warn(
         `Failed to increment ai_moderation_jobs_exhausted_total: ${error}`,
       );
+    }
+  }
+
+  /**
+   * Records Anthropic input tokens by billing source for a tool set (#818).
+   * Called from AiUsageService so every recorded usage — chat, co-pilot and
+   * moderation — is included with no extra wiring at each request path.
+   */
+  recordAiInputTokens(
+    toolSet: string,
+    counts: {
+      uncachedInputTokens: number;
+      cacheCreationInputTokens?: number;
+      cacheReadInputTokens?: number;
+    },
+  ): void {
+    try {
+      aiInputTokensTotal.inc(
+        { tool_set: toolSet, source: 'uncached_input' },
+        Math.max(0, counts.uncachedInputTokens),
+      );
+      aiInputTokensTotal.inc(
+        { tool_set: toolSet, source: 'cache_creation' },
+        Math.max(0, counts.cacheCreationInputTokens ?? 0),
+      );
+      aiInputTokensTotal.inc(
+        { tool_set: toolSet, source: 'cache_read' },
+        Math.max(0, counts.cacheReadInputTokens ?? 0),
+      );
+    } catch (error) {
+      this.logger.warn(`Failed to record ai_input_tokens_total: ${error}`);
     }
   }
 
