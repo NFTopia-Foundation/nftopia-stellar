@@ -15,6 +15,7 @@ import { ModerationAlertService } from './moderation-alert.service';
 import { PrometheusService } from '../../common/metrics/prometheus';
 import { resolveToolSet } from './tools/tool-set.registry';
 import { DEFAULT_MODERATION_CONFIDENCE_THRESHOLD } from './tools/moderation.tools';
+import { assessStopReason, buildModelRefusalReason } from './ai-stop-reason';
 import {
   AI_MODERATION_QUEUE_NAME,
   MODERATE_COLLECTION_JOB,
@@ -125,7 +126,6 @@ export class AiModerationProcessor {
     this.logger.log(
       `tool=${toolName} durationMs=${durationMs} result=${resultSummary}`,
     );
-
   };
 
   @Process(MODERATE_LISTING_JOB)
@@ -303,12 +303,36 @@ export class AiModerationProcessor {
       'moderation',
     );
 
+    // A refusal is NOT a clean verdict (#819): a model that declined to
+    // review possibly-problematic content must go to human review to be
+    // safe, never be auto-cleared as "no policy violation".
+    const assessment = assessStopReason(response);
+    if (assessment.outcome === 'refusal') {
+      this.logger.warn(
+        `Listing ${listingId}: moderation model refused (category=${assessment.refusal?.category ?? 'unknown'}) — queuing for human review.`,
+      );
+      await this.recordModelRefusalFlag(listingId, assessment.refusal);
+      return;
+    }
+
     const toolUseBlock = response.content.find(
       (block): block is Extract<typeof block, { type: 'tool_use' }> =>
         block.type === 'tool_use' && block.name === 'flag_content',
     );
 
     if (!toolUseBlock) {
+      if (assessment.outcome === 'truncated') {
+        // A response cut off at max_tokens produced no verdict — retrying
+        // via Bull is safer than marking it clean; exhausted retries are
+        // already routed to human review by onFailed() (#748).
+        this.logger.warn(
+          `Listing ${listingId}: moderation response was truncated at max_tokens before a verdict was produced — retrying.`,
+        );
+        this.prometheusService.incrementAiModerationJobProcessed('error');
+        throw new Error(
+          `Moderation response was truncated (max_tokens) before a verdict for listing=${listingId}`,
+        );
+      }
       this.logger.log(
         `${label} ${entityId}: moderation agent found no policy violation.`,
       );
@@ -352,6 +376,43 @@ export class AiModerationProcessor {
     } catch (err) {
       this.logger.error(
         `Failed to persist moderation flag for ${entityType}=${entityId} (attempt ${attempt}/${maxAttempts}): ${(err as Error).message}`,
+      );
+      this.prometheusService.incrementAiModerationJobProcessed('error');
+      throw err;
+    }
+  }
+
+  /**
+   * Records a `model_refused` content flag for human review (#819) and
+   * counts the distinct `refused` outcome. A non-UUID (on-chain-only)
+   * listing has no DB row to attach a flag to; the refusal is still counted
+   * and logged rather than misreported as clean.
+   */
+  private async recordModelRefusalFlag(
+    listingId: string,
+    refusal: Parameters<typeof buildModelRefusalReason>[0],
+  ): Promise<void> {
+    if (!isUUID(listingId)) {
+      this.logger.warn(
+        `Listing ${listingId}: moderation model refused, but its id is not a UUID ` +
+          '(likely an on-chain-only listing) — the model_refused flag cannot be recorded.',
+      );
+      this.prometheusService.incrementAiModerationJobProcessed('refused');
+      return;
+    }
+
+    try {
+      await this.contentFlagService.createFlag({
+        entityType: 'listing',
+        entityId: listingId,
+        reason: buildModelRefusalReason(refusal),
+        severity: 'high',
+        confidence: 0,
+      });
+      this.prometheusService.incrementAiModerationJobProcessed('refused');
+    } catch (err) {
+      this.logger.error(
+        `Failed to record model_refused flag for listing=${listingId}: ${(err as Error).message}`,
       );
       this.prometheusService.incrementAiModerationJobProcessed('error');
       throw err;

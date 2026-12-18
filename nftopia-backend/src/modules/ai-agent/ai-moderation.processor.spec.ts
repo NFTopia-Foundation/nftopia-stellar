@@ -216,6 +216,61 @@ describe('AiModerationProcessor (#527)', () => {
     ).toHaveBeenCalledWith('clean');
   });
 
+  it('treats a model refusal as needing human review instead of clean (#819)', async () => {
+    mockMessagesCreate({
+      content: [],
+      stop_reason: 'refusal',
+      stop_details: {
+        type: 'refusal',
+        category: 'general_harms',
+        explanation: 'Declined by policy.',
+      },
+      usage: { input_tokens: 120, output_tokens: 0 },
+    });
+
+    await processor.handleModerateListing(makeJob());
+
+    expect(contentFlagService.createFlag).toHaveBeenCalledTimes(1);
+    expect(contentFlagService.createFlag).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entityType: 'listing',
+        entityId: LISTING_ID,
+        severity: 'high',
+      }),
+    );
+    const [flagInput] = contentFlagService.createFlag.mock.calls[0] as [
+      { reason: string },
+    ];
+    expect(flagInput.reason).toMatch(/^model_refused:/);
+    expect(flagInput.reason).toContain('general_harms');
+    expect(
+      prometheusService.incrementAiModerationJobProcessed,
+    ).toHaveBeenCalledWith('refused');
+    expect(
+      prometheusService.incrementAiModerationJobProcessed,
+    ).not.toHaveBeenCalledWith('clean');
+  });
+
+  it('retries instead of marking clean when a max_tokens response is truncated before a verdict (#819)', async () => {
+    mockMessagesCreate({
+      content: [{ type: 'text', text: '{"entityType":' }],
+      stop_reason: 'max_tokens',
+      usage: { input_tokens: 120, output_tokens: 1024 },
+    });
+
+    await expect(processor.handleModerateListing(makeJob())).rejects.toThrow(
+      /truncated/i,
+    );
+
+    expect(contentFlagService.createFlag).not.toHaveBeenCalled();
+    expect(
+      prometheusService.incrementAiModerationJobProcessed,
+    ).toHaveBeenCalledWith('error');
+    expect(
+      prometheusService.incrementAiModerationJobProcessed,
+    ).not.toHaveBeenCalledWith('clean');
+  });
+
   it('skips processing (idempotency) when the listing already has a flag, without calling Anthropic', async () => {
     contentFlagService.findExistingFlag.mockResolvedValue({
       id: 'existing-flag',
@@ -313,6 +368,31 @@ describe('AiModerationProcessor (#527)', () => {
       expect(
         prometheusService.incrementAiModerationJobProcessed,
       ).toHaveBeenCalledWith('skipped');
+    });
+
+    it('counts a refusal on an on-chain-only listing instead of reporting clean', async () => {
+      mockMessagesCreate({
+        content: [],
+        stop_reason: 'refusal',
+        stop_details: {
+          type: 'refusal',
+          category: 'general_harms',
+          explanation: null,
+        },
+        usage: { input_tokens: 10, output_tokens: 0 },
+      });
+
+      await processor.handleModerateListing(
+        makeJob({ listingId: NON_UUID_LISTING_ID }),
+      );
+
+      expect(contentFlagService.createFlag).not.toHaveBeenCalled();
+      expect(
+        prometheusService.incrementAiModerationJobProcessed,
+      ).toHaveBeenCalledWith('refused');
+      expect(
+        prometheusService.incrementAiModerationJobProcessed,
+      ).not.toHaveBeenCalledWith('clean');
     });
 
     it('still processes clean on-chain-only listings normally', async () => {
