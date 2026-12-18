@@ -1,5 +1,6 @@
 import {
   Body,
+  ConflictException,
   Controller,
   Delete,
   Get,
@@ -19,6 +20,21 @@ import { UserRole } from '../../common/enums/user-role.enum';
 import { TransactionRetryStatus } from './interfaces/transaction-retry.interface';
 import { IsOptional, IsString, IsInt, Min, Max } from 'class-validator';
 import { Type } from 'class-transformer';
+import { DistributedLockService } from '../../common/locks/distributed-lock.service';
+
+/** Hard upper bound on how many DLQ entries one bulk-retry request may target. */
+export const BULK_RETRY_DLQ_MAX_LIMIT = 200;
+export const BULK_RETRY_DLQ_DEFAULT_LIMIT = 50;
+/** Entries are re-enqueued in small batches, with a pause between batches, so one
+ * request can't fire an unbounded number of queue inserts in a single tick. */
+export const BULK_RETRY_DLQ_BATCH_SIZE = 10;
+export const BULK_RETRY_DLQ_BATCH_DELAY_MS = 50;
+export const BULK_RETRY_DLQ_LOCK_KEY = 'lock:transaction-retry:bulk-retry-dlq';
+export const BULK_RETRY_DLQ_LOCK_TTL_MS = 5 * 60 * 1000;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 /**
  * DTO for querying retry entries
@@ -52,6 +68,18 @@ export class RetryDlqDto {
 }
 
 /**
+ * DTO for bulk-retrying DLQ entries
+ */
+export class BulkRetryDlqDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(BULK_RETRY_DLQ_MAX_LIMIT)
+  limit?: number;
+}
+
+/**
  * Controller for managing transaction retries
  * Provides admin endpoints for monitoring and manual intervention
  */
@@ -60,6 +88,7 @@ export class RetryDlqDto {
 export class TransactionRetryController {
   constructor(
     private readonly retryQueueService: TransactionRetryQueueService,
+    private readonly lockService: DistributedLockService,
   ) {}
 
   /**
@@ -147,43 +176,77 @@ export class TransactionRetryController {
   }
 
   /**
-   * Bulk retry all DLQ entries
+   * Bulk retry DLQ entries.
+   *
+   * Bounded to `BULK_RETRY_DLQ_MAX_LIMIT` entries, processed in small
+   * batches with a short pause between them, and guarded by a distributed
+   * lock so two overlapping bulk retries (two admins, or a double-click)
+   * can never run at the same time.
    */
   @Post('dlq/bulk-retry')
   @Roles(UserRole.ADMIN)
-  async bulkRetryDlq(@Body() body: { limit?: number }) {
-    const limit = body.limit || 50;
-    const [dlqEntries] = await this.retryQueueService.getDlqEntries(limit, 0);
+  async bulkRetryDlq(@Body() body: BulkRetryDlqDto) {
+    const limit = body.limit ?? BULK_RETRY_DLQ_DEFAULT_LIMIT;
 
-    const results: Array<{
-      retryId: string;
-      success: boolean;
-      data?: TransactionRetry;
-      error?: string;
-    }> = [];
-    for (const entry of dlqEntries) {
-      try {
-        const result = await this.retryQueueService.retryDlqEntry(
-          entry.retryId,
-        );
-        results.push({
-          retryId: entry.retryId,
-          success: true,
-          data: result,
-        });
-      } catch (error) {
-        results.push({
-          retryId: entry.retryId,
-          success: false,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
+    const lockToken = await this.lockService.acquire(
+      BULK_RETRY_DLQ_LOCK_KEY,
+      BULK_RETRY_DLQ_LOCK_TTL_MS,
+    );
+    if (!lockToken) {
+      throw new ConflictException(
+        'A bulk DLQ retry is already in progress; try again once it completes.',
+      );
     }
 
-    return {
-      message: `Bulk retry initiated for ${results.length} DLQ entries`,
-      results,
-    };
+    try {
+      const [dlqEntries] = await this.retryQueueService.getDlqEntries(limit, 0);
+
+      const results: Array<{
+        retryId: string;
+        success: boolean;
+        data?: TransactionRetry;
+        error?: string;
+      }> = [];
+
+      for (
+        let start = 0;
+        start < dlqEntries.length;
+        start += BULK_RETRY_DLQ_BATCH_SIZE
+      ) {
+        const batch = dlqEntries.slice(
+          start,
+          start + BULK_RETRY_DLQ_BATCH_SIZE,
+        );
+        const batchResults = await Promise.all(
+          batch.map(async (entry) => {
+            try {
+              const result = await this.retryQueueService.retryDlqEntry(
+                entry.retryId,
+              );
+              return { retryId: entry.retryId, success: true, data: result };
+            } catch (error) {
+              return {
+                retryId: entry.retryId,
+                success: false,
+                error: error instanceof Error ? error.message : String(error),
+              };
+            }
+          }),
+        );
+        results.push(...batchResults);
+
+        if (start + BULK_RETRY_DLQ_BATCH_SIZE < dlqEntries.length) {
+          await sleep(BULK_RETRY_DLQ_BATCH_DELAY_MS);
+        }
+      }
+
+      return {
+        message: `Bulk retry initiated for ${results.length} DLQ entries`,
+        results,
+      };
+    } finally {
+      await this.lockService.release(BULK_RETRY_DLQ_LOCK_KEY, lockToken);
+    }
   }
 
   /**
