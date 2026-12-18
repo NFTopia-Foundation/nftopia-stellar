@@ -1,4 +1,5 @@
 use crate::error::SettlementError;
+use crate::storage::ttl::extend_instance_ttl;
 use crate::types::Dispute;
 use soroban_sdk::{symbol_short, Address, Env, Map, Symbol, Vec};
 
@@ -15,6 +16,7 @@ impl DisputeStore {
         let current_id: u64 = env.storage().instance().get(&NEXT_DISPUTE_ID).unwrap_or(1);
         let next_id = current_id + 1;
         env.storage().instance().set(&NEXT_DISPUTE_ID, &next_id);
+        extend_instance_ttl(env);
         current_id
     }
 
@@ -28,6 +30,7 @@ impl DisputeStore {
 
         disputes.set(dispute.dispute_id, dispute.clone());
         env.storage().instance().set(&DISPUTES, &disputes);
+        extend_instance_ttl(env);
         Ok(())
     }
 
@@ -59,6 +62,7 @@ impl DisputeStore {
 
         disputes.remove(dispute_id);
         env.storage().instance().set(&DISPUTES, &disputes);
+        extend_instance_ttl(env);
         Ok(())
     }
 

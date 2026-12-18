@@ -1,4 +1,5 @@
 use crate::error::SettlementError;
+use crate::storage::ttl::extend_instance_ttl;
 use crate::types::{AuctionTransaction, Bid, DutchAuctionData};
 use soroban_sdk::{symbol_short, Address, Env, Map, Symbol, Vec};
 
@@ -18,6 +19,7 @@ impl AuctionStore {
         let current_id: u64 = env.storage().instance().get(&NEXT_AUCTION_ID).unwrap_or(1);
         let next_id = current_id + 1;
         env.storage().instance().set(&NEXT_AUCTION_ID, &next_id);
+        extend_instance_ttl(env);
         current_id
     }
 
@@ -31,6 +33,7 @@ impl AuctionStore {
 
         auctions.set(auction.auction_id, auction.clone());
         env.storage().instance().set(&AUCTIONS, &auctions);
+        extend_instance_ttl(env);
         Ok(())
     }
 
@@ -62,6 +65,7 @@ impl AuctionStore {
 
         auctions.remove(auction_id);
         env.storage().instance().set(&AUCTIONS, &auctions);
+        extend_instance_ttl(env);
         Ok(())
     }
 
@@ -119,6 +123,7 @@ impl AuctionStore {
 
         all_bids.set(auction_id, auction_bids);
         env.storage().instance().set(&AUCTION_BIDS, &all_bids);
+        extend_instance_ttl(env);
         Ok(())
     }
 
@@ -165,6 +170,7 @@ impl AuctionStore {
         }
         all_bids.set(auction_id, auction_bids);
         env.storage().instance().set(&AUCTION_BIDS, &all_bids);
+        extend_instance_ttl(env);
         Ok(())
     }
 
@@ -201,6 +207,7 @@ impl AuctionStore {
 
         all_bids.set(auction_id, auction_bids);
         env.storage().instance().set(&AUCTION_BIDS, &all_bids);
+        extend_instance_ttl(env);
         Ok(())
     }
 }
@@ -221,6 +228,7 @@ impl DutchAuctionStore {
         env.storage()
             .instance()
             .set(&DUTCH_AUCTIONS, &dutch_auctions);
+        extend_instance_ttl(env);
         Ok(())
     }
 
@@ -258,6 +266,7 @@ impl DutchAuctionStore {
         env.storage()
             .instance()
             .set(&DUTCH_AUCTIONS, &dutch_auctions);
+        extend_instance_ttl(env);
         Ok(())
     }
 }

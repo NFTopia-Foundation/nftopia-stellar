@@ -1,4 +1,5 @@
 use crate::error::SettlementError;
+use crate::storage::ttl::extend_instance_ttl;
 use soroban_sdk::{contracttype, Address, Env, Map};
 
 /// Block reason enum for categorizing blocks
@@ -46,6 +47,7 @@ impl BlocklistStore {
                     let mut addresses = blocked_addresses;
                     addresses.remove(address.clone());
                     env.storage().instance().set(&BLOCKED_ADDRESSES, &addresses);
+                    extend_instance_ttl(env);
                     return false;
                 }
             }
@@ -79,6 +81,7 @@ impl BlocklistStore {
         env.storage()
             .instance()
             .set(&BLOCKED_ADDRESSES, &blocked_addresses);
+        extend_instance_ttl(env);
 
         Ok(())
     }
@@ -95,6 +98,7 @@ impl BlocklistStore {
         env.storage()
             .instance()
             .set(&BLOCKED_ADDRESSES, &blocked_addresses);
+        extend_instance_ttl(env);
     }
 
     /// Get block record for an address
@@ -137,6 +141,7 @@ impl BlocklistStore {
             env.storage()
                 .instance()
                 .set(&BLOCKED_ADDRESSES, &blocked_addresses);
+            extend_instance_ttl(env);
             Ok(())
         } else {
             Err(SettlementError::NotFound)
