@@ -121,8 +121,8 @@ export const useAuctionStore = create<AuctionStore>()(
 
       fetchBidHistory: async (auctionId: string) => {
         try {
-          const bidHistory = await apiClient.getBidHistory(auctionId);
-          set({ bidHistory });
+          const { items } = await apiClient.getBidHistory(auctionId);
+          set({ bidHistory: items });
         } catch (error: any) {
           console.error('Failed to fetch bid history:', error.message);
         }
