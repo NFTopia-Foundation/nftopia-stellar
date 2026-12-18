@@ -21,6 +21,11 @@ import { CollectionService } from '../collection/collection.service';
 import { OrderService } from '../order/order.service';
 import { AuctionService } from '../auction/auction.service';
 import { resolveToolSet } from './tools/tool-set.registry';
+import {
+  cachedSystemPrompt,
+  recordUsageArgs,
+  withCachedTools,
+} from './ai-cache';
 import type { ToolSetName } from './tools/tool-set.types';
 import type { DraftListingResult } from './tools/creator-copilot.tools';
 import { AiUsageService } from './ai-usage.service';
@@ -199,8 +204,8 @@ export class AiAgentService {
         max_tokens: 16000,
         thinking: { type: 'adaptive' },
         output_config: { effort: 'medium' },
-        system: SYSTEM_PROMPT,
-        tools,
+        system: cachedSystemPrompt(SYSTEM_PROMPT),
+        tools: withCachedTools(tools),
         messages,
       });
 
@@ -209,10 +214,7 @@ export class AiAgentService {
       // the tool-calling loop (the Anthropic SDK does not expose a
       // pre-summed cross-iteration total on the tool runner's result).
       void this.aiUsageService.recordUsage(
-        userId,
-        finalMessage.model,
-        finalMessage.usage.input_tokens,
-        finalMessage.usage.output_tokens,
+        ...recordUsageArgs(userId, finalMessage.model, finalMessage.usage),
       );
 
       const textBlocks = finalMessage.content.filter(
@@ -389,8 +391,8 @@ export class AiAgentService {
         max_tokens: 64000,
         thinking: { type: 'adaptive' },
         output_config: { effort: 'medium' },
-        system: SYSTEM_PROMPT,
-        tools,
+        system: cachedSystemPrompt(SYSTEM_PROMPT),
+        tools: withCachedTools(tools),
         messages,
         stream: true,
       });
@@ -437,10 +439,7 @@ export class AiAgentService {
       // Fire-and-forget, same contract as chat(): never blocks the
       // stream and never throws (see AiUsageService.recordUsage).
       void this.aiUsageService.recordUsage(
-        userId,
-        finalMessage.model,
-        finalMessage.usage.input_tokens,
-        finalMessage.usage.output_tokens,
+        ...recordUsageArgs(userId, finalMessage.model, finalMessage.usage),
       );
 
       const reply = replyParts.join('').trim();
@@ -517,17 +516,19 @@ export class AiAgentService {
       const response = await this.client.beta.messages.create({
         model: 'claude-opus-5',
         max_tokens: 2000,
-        system: CREATOR_COPILOT_SYSTEM_PROMPT,
-        tools,
+        system: cachedSystemPrompt(CREATOR_COPILOT_SYSTEM_PROMPT),
+        tools: withCachedTools(tools),
         tool_choice: { type: 'tool', name: 'draft_listing' },
         messages: [{ role: 'user', content: prompt }],
       });
 
       void this.aiUsageService.recordUsage(
-        userId,
-        response.model,
-        response.usage.input_tokens,
-        response.usage.output_tokens,
+        ...recordUsageArgs(
+          userId,
+          response.model,
+          response.usage,
+          'creator-copilot',
+        ),
       );
 
       const toolUseBlock = response.content.find(

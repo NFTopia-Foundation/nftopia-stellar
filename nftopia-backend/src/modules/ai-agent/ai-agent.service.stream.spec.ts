@@ -233,6 +233,39 @@ describe('AiAgentService.chatStream', () => {
   };
 
   describe('incremental text and tool-call events', () => {
+    it('caches the stable prefix and records cache tokens (#818)', async () => {
+      const runner = makeFakeStreamingRunner([
+        {
+          events: [textDelta('ok')],
+          finalMessage: {
+            model: 'claude-opus-5',
+            stop_reason: 'end_turn',
+            usage: {
+              input_tokens: 42,
+              output_tokens: 7,
+              cache_creation_input_tokens: 1200,
+              cache_read_input_tokens: 0,
+            },
+          },
+        },
+      ]);
+      const toolRunner = mockToolRunner(runner);
+
+      await collect(service.chatStream('user-7', 'marketplace-assistant', 'hi'));
+
+      const request = toolRunner.mock.calls[0][0];
+      expect(request.system[0].cache_control).toEqual({ type: 'ephemeral' });
+      expect(request.tools[request.tools.length - 1].cache_control).toEqual({ type: 'ephemeral' });
+      expect(aiUsageService.recordUsage).toHaveBeenCalledWith(
+        'user-7',
+        'claude-opus-5',
+        42,
+        7,
+        'chat',
+        { cacheCreationInputTokens: 1200, cacheReadInputTokens: 0 },
+      );
+    });
+
     it('emits text deltas followed by a terminal done event', async () => {
       const runner = makeFakeStreamingRunner([
         {

@@ -230,6 +230,47 @@ describe('AiAgentService', () => {
       // recordUsage's promise is still pending — proves chat() didn't await it.
       resolveRecord();
     });
+  });
+
+  describe('prompt caching (#818)', () => {
+    it('sends a cached system prompt and a cached tool breakpoint, and records cache tokens', async () => {
+      const toolRunner = mockToolRunner(
+        makeFinalMessage({
+          usage: {
+            input_tokens: 100,
+            output_tokens: 20,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 900,
+          },
+        }),
+      );
+
+      await service.chat('user-1', 'marketplace-assistant', 'hi');
+
+      const request = toolRunner.mock.calls[0][0];
+      expect(request.system).toEqual([
+        {
+          type: 'text',
+          text: expect.stringContaining('NFTopia marketplace assistant'),
+          cache_control: { type: 'ephemeral' },
+        },
+      ]);
+      expect(Array.isArray(request.tools)).toBe(true);
+      expect(request.tools.length).toBeGreaterThan(0);
+      const last = request.tools[request.tools.length - 1];
+      expect(last.cache_control).toEqual({ type: 'ephemeral' });
+      // no per-user / timestamp data in the stable prefix
+      expect(JSON.stringify(request.system)).not.toContain('user-1');
+
+      expect(aiUsageService.recordUsage).toHaveBeenCalledWith(
+        'user-1',
+        'claude-opus-5',
+        100,
+        20,
+        'chat',
+        { cacheCreationInputTokens: 0, cacheReadInputTokens: 900 },
+      );
+    });
 
     it('returns the joined text content from the final message', async () => {
       mockToolRunner(
@@ -700,6 +741,7 @@ describe('AiAgentService', () => {
         'claude-opus-5',
         42,
         24,
+        'creator-copilot',
       );
     });
 
