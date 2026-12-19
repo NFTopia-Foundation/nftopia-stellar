@@ -308,6 +308,13 @@ impl AtomicSwapEngine {
     }
 
     /// Execute the atomic swap
+    ///
+    /// Computes and distributes the NFT's creator royalty and the
+    /// platform's fee on the payment leg before paying the seller their
+    /// net share (#802) — the same pattern `execute_sale` already uses via
+    /// `execute_sale_swap`. This requires the NFT's royalty info to have
+    /// been registered via `RoyaltyDistributor::set_royalty_info`
+    /// beforehand, exactly like `create_sale` already requires.
     pub fn execute_swap(
         env: &Env,
         transaction_id: u64,
@@ -326,8 +333,59 @@ impl AtomicSwapEngine {
                 return Err(SettlementError::InvalidState);
             }
 
-            // Perform the atomic swap
+            let seller_holding = swap
+                .seller_escrow
+                .iter()
+                .find(|h| h.is_nft)
+                .ok_or(SettlementError::InvalidState)?;
+            let payment_holding = swap
+                .buyer_escrow
+                .iter()
+                .find(|h| !h.is_nft)
+                .ok_or(SettlementError::InvalidState)?;
+
+            let nft_address = match &seller_holding.asset {
+                Asset::Token(t) => t.contract.clone(),
+                Asset::NativeXLM => return Err(SettlementError::InvalidState),
+            };
+            let token_id = seller_holding.amount as u64;
+            let seller = seller_holding.holder.clone();
+            let buyer = payment_holding.holder.clone();
+            let payment_amount = payment_holding.amount;
+            let payment_asset = payment_holding.asset.clone();
+
+            // Perform the atomic swap: releases the NFT to the buyer; the
+            // payment stays in the contract's own balance (see the doc
+            // comment on `perform_atomic_swap`) for the distribution below.
             Self::perform_atomic_swap(env, &mut swap)?;
+
+            let fee_config = crate::fee_manager::FeeManager::get_fee_config(env)?;
+            let platform_fee =
+                crate::fee_manager::FeeManager::calculate_fee(env, payment_amount, &seller)?;
+            let royalty_distribution =
+                crate::royalty_distributor::RoyaltyDistributor::calculate_royalties(
+                    env,
+                    &nft_address,
+                    token_id,
+                    payment_amount,
+                    platform_fee,
+                    &seller,
+                    &fee_config.fee_recipient,
+                )?;
+            let distribution_result =
+                crate::royalty_distributor::RoyaltyDistributor::distribute_royalties(
+                    env,
+                    transaction_id,
+                    &royalty_distribution,
+                    &payment_asset,
+                    platform_fee,
+                )?;
+            crate::fee_manager::FeeManager::collect_platform_fee(
+                env,
+                distribution_result.platform_amount,
+                &payment_asset,
+                &buyer,
+            )?;
 
             // Update swap state
             swap.state = SwapState::Executed;
@@ -340,8 +398,8 @@ impl AtomicSwapEngine {
                 success: true,
                 transferred_nft: true,
                 transferred_payment: true,
-                distributed_royalties: true, // This would be handled by royalty system
-                collected_platform_fee: true, // This would be handled by fee system
+                distributed_royalties: distribution_result.distribution_success,
+                collected_platform_fee: true,
                 timestamp: env.ledger().timestamp(),
             })
         })
@@ -914,7 +972,13 @@ impl AtomicSwapEngine {
             }
         }
 
-        // Transfer payment from buyer escrow to seller
+        // Release the payment holding, but keep the funds in the contract's
+        // own balance rather than forwarding them straight to the seller
+        // (#802): `execute_swap` still owes the NFT's creator a royalty and
+        // the platform its fee on this payment, and it can only compute and
+        // collect those *before* the seller is paid if the money is still
+        // sitting here when it does so — exactly the pattern
+        // `execute_sale_swap` already uses for `execute_sale`.
         for i in 0..buyer_escrow.len() {
             let mut holding = match buyer_escrow.get(i) {
                 Some(holding) => holding,
@@ -923,18 +987,8 @@ impl AtomicSwapEngine {
             if holding.is_nft || !holding.is_deposited || holding.released_at.is_some() {
                 continue;
             }
-            // Find corresponding seller
-            if let Some(seller_holding) = seller_escrow.get(0) {
-                Self::transfer_from_escrow(
-                    env,
-                    &seller_holding.holder,
-                    &holding.asset,
-                    holding.amount,
-                    holding.is_nft,
-                )?;
-                holding.released_at = Some(now);
-                buyer_escrow.set(i, holding);
-            }
+            holding.released_at = Some(now);
+            buyer_escrow.set(i, holding);
         }
 
         swap.seller_escrow = seller_escrow;

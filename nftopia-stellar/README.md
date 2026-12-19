@@ -178,6 +178,27 @@ Internal review and tests are not a substitute for an independent audit. [`docs/
 
 To report a vulnerability privately, please follow [`SECURITY.md`](SECURITY.md) rather than opening a public GitHub issue.
 
+### Dependency vulnerability scanning (#804)
+
+These contracts hold escrowed funds, so a vulnerable transitive dependency (serialization, crypto, arithmetic) needs to be caught before release. CI's `dependency-audit` job (`.github/workflows/nftopia-stellar.yml`) runs [`cargo audit`](https://github.com/rustsec/rustsec) against `Cargo.lock` on every push/PR touching `nftopia-stellar/`, plus a standalone weekly run (`schedule: cron '0 6 * * 1'`) so a newly-published advisory against otherwise-unchanged dependencies is still caught.
+
+Run it locally the same way CI does:
+
+```bash
+cd nftopia-stellar
+cargo install cargo-audit --locked   # once per machine
+cargo audit
+```
+
+Accepted advisories live in [`.cargo/audit.toml`](.cargo/audit.toml) under `[advisories].ignore`, picked up automatically by `cargo audit` — so a local run and CI never disagree about what's silenced. `cargo audit` only fails the build on an actual *vulnerability*; its "unmaintained"/"unsound"/"yanked" informational warnings print but don't fail CI, so only real vulnerabilities belong in `ignore`.
+
+**To triage a new advisory CI reports:**
+
+1. Run `cargo tree -i <crate>` to find which of this workspace's direct dependencies pulls it in, and whether it's reachable from this workspace's own code or is purely internal to a dependency (e.g. the Soroban SDK's own host-side crypto, or a build-time-only tool).
+2. If a non-breaking upgrade fixes it, bump the dependency (or the SDK, if it's transitive through `soroban-sdk`) and re-run `cargo audit` to confirm the id is gone.
+3. If no such upgrade exists yet, add the advisory id to `.cargo/audit.toml`'s `ignore` list with a comment explaining what pulls it in, why it isn't reachable from/exploitable in this workspace's own code, and that it's accepted until a fix ships.
+4. Re-run `cargo audit` after any `soroban-sdk` (or other affected dependency) upgrade and drop any ignored id it no longer reports — don't let a fixed advisory stay silently ignored.
+
 ## 📌 Repository Notes
 
 - `nft_contract` is not yet as developed as the other packages and should be documented as scaffolded.

@@ -1,0 +1,42 @@
+# cargo-audit configuration (#804).
+#
+# Picked up automatically by `cargo audit` when run from `nftopia-stellar/`
+# (both locally and in CI's `dependency-audit` job), so a local run and CI
+# never disagree about what's accepted.
+#
+# Every id below is a *vulnerability* (the category cargo-audit actually
+# fails the build on, unlike its non-failing "unmaintained"/"unsound"/
+# "yanked" informational warnings) that traces to a transitive dependency
+# of `soroban-sdk`/`soroban-env-host` 23.5.3, pulled in for the host's own
+# crypto or build tooling rather than called directly by this workspace's
+# contract code. None has a published fix that doesn't require bumping the
+# Soroban SDK itself, which is out of scope here and tracked separately.
+# Re-run `cargo audit` after any `soroban-sdk` upgrade and drop whichever of
+# these it no longer reports.
+[advisories]
+ignore = [
+    # crypto-bigint 0.5.5 — timing variability in constant-time ops, via
+    # elliptic-curve/ecdsa, a transitive dependency of soroban-env-host's
+    # signature verification. Not called directly by this contract's code.
+    "RUSTSEC-2026-0387",
+
+    # curve25519-dalek 4.1.3 — AVX-512 scalar-multiplication bug, via
+    # ed25519-dalek, a transitive dependency of soroban-env-host. Same as
+    # above: internal to the host runtime's own crypto, not this contract.
+    "RUSTSEC-2026-0620",
+
+    # serde_json 1.0.149 — the three advisories below are all triggered by
+    # parsing untrusted JSON at runtime. Here serde_json is pulled in only
+    # as a [build-dependencies] of crate-git-revision (used by version.rs
+    # to embed the git commit in the contract's version string at compile
+    # time) — never compiled into the contract WASM and never fed
+    # untrusted input.
+    "RUSTSEC-2026-0659",
+    "RUSTSEC-2026-0649",
+    "RUSTSEC-2026-0650",
+]
+
+# "unmaintained"/"unsound"/"yanked" advisories (chrono, derivative, paste,
+# heapless, rand, spin — all transitive soroban-sdk dependencies) are left
+# as non-failing informational warnings rather than added above, so they
+# stay visible in `cargo audit` output instead of being silenced outright.

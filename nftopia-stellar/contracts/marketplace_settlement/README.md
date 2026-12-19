@@ -272,6 +272,35 @@ uses for its own TTL bumps).
 
 [`MAINNET_MAX_ENTRY_TTL_LEDGERS`]: ./src/storage/ttl.rs
 
+## Per-Key Storage Migration (#801)
+
+`auction_store.rs`, `dispute_store.rs`, `transaction_store.rs` and
+`blocklist_store.rs` used to keep every auction, dispute, sale/trade/
+bundle, and blocked address inside a single `Map` value in instance
+storage (one `Map` per collection — e.g. every sale ever created lived in
+one `SALE_TRANSACTIONS` map). Instance storage is loaded with the contract
+instance on every call, so each new entry made every later call on *any*
+entry read and rewrite a bigger value, eventually hitting Soroban's size
+limits.
+
+Every module now stores each record under its own per-key persistent
+entry (`DataKey::Sale(id)`, `DataKey::Auction(id)`, etc.), with instance
+storage holding only small, fixed-size counters (`next_sale_id` and
+friends). Lookups that need "every record matching X" (`get_by_seller`,
+`get_by_initiator`, …) use a secondary index scoped to that one seller/
+initiator/etc. rather than a global list, capped at a few hundred ids per
+key — see each module's own `MAX_INDEXED_*` constant.
+
+**This is not an automatic migration.** A contract upgrading from the old
+layout must, before deploying this version, read out every entry from the
+old `Map`s (still reachable under their old instance-storage keys —
+`"sale_tx"`/`"trade_tx"`/`"bndl_tx"`, `"auctions"`/`"auc_bids"`/
+`"dutch_auc"`, `"disputes"`, and the string key `"blocked_addresses"`) and
+re-write each one under the new per-key scheme, rebuilding each module's
+secondary indexes from the same data. See the `# Migration note` doc
+comment at the top of each affected `storage/*.rs` file for the exact old
+key names and new `DataKey` variants involved.
+
 ## Testing
 
 Run tests with:
