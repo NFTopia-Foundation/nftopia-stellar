@@ -8,6 +8,10 @@ use soroban_sdk::{
     token,
 };
 
+/// Most collections [`CollectionFactory::get_collections`] returns in one
+/// call (#803).
+pub const MAX_COLLECTIONS_PAGE: u32 = 50;
+
 #[contract]
 pub struct CollectionFactory;
 
@@ -182,21 +186,59 @@ impl CollectionFactory {
         result
     }
 
-    pub fn get_collections_by_factory(env: Env) -> Vec<Address> {
-        let count = env
+    /// Returns one page of collections, in ascending collection-id order
+    /// (#803).
+    ///
+    /// Returns the collections whose id is in `[start, start + limit)`
+    /// (clamped to the number of collections that actually exist). IDs
+    /// start at 0, so pass 0 for the first page, then the last id's
+    /// successor (`start + page.len()`) for each following page. An empty
+    /// page means there are no more collections.
+    ///
+    /// `limit` is capped at [`MAX_COLLECTIONS_PAGE`]; a larger value
+    /// returns a page of that size rather than an error.
+    pub fn get_collections(env: Env, start: u32, limit: u32) -> Vec<CollectionInfo> {
+        let count: u32 = env
             .storage()
             .instance()
             .get(&DataKey::CollectionCount)
             .unwrap_or(0);
-        let mut collections = Vec::new(&env);
 
-        for i in 0..count {
-            if let Some(address) = env.storage().instance().get(&DataKey::CollectionAddress(i)) {
-                collections.push_back(address);
-            }
+        let mut result = Vec::new(&env);
+        if start >= count {
+            return result;
         }
 
-        collections
+        let end = start
+            .saturating_add(limit.min(MAX_COLLECTIONS_PAGE))
+            .min(count);
+        for i in start..end {
+            if let Some(info) = env.storage().instance().get(&DataKey::CollectionInfo(i)) {
+                result.push_back(info);
+            }
+        }
+        result
+    }
+
+    /// Returns every collection deployed by this factory in one call
+    /// (#803).
+    ///
+    /// Unbounded — on mainnet this will eventually exceed Soroban's
+    /// read-entry and CPU budgets as the collection count grows. Use
+    /// [`Self::get_collections`] and page through results instead. Kept
+    /// only for backward compatibility: delegates to `get_collections`
+    /// capped at [`MAX_COLLECTIONS_PAGE`], so callers on a large deployment
+    /// now silently get just the first page rather than every collection.
+    #[deprecated(
+        note = "unbounded; use get_collections(start, limit) and page through results instead"
+    )]
+    pub fn get_collections_by_factory(env: Env) -> Vec<Address> {
+        let page = Self::get_collections(env.clone(), 0, MAX_COLLECTIONS_PAGE);
+        let mut addresses = Vec::new(&env);
+        for info in page.iter() {
+            addresses.push_back(info.address);
+        }
+        addresses
     }
 
     /* Operational Admin Functions */
