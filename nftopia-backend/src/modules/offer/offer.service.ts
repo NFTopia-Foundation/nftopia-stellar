@@ -10,6 +10,7 @@ import { Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
 import { Offer } from './entities/offer.entity';
 import { CreateOfferDto } from './dto/create-offer.dto';
+import { CounterOfferDto } from './dto/counter-offer.dto';
 import { OfferStatus } from './interfaces/offer.interface';
 import { StellarNft } from '../../nft/entities/stellar-nft.entity';
 import { UsersService } from '../../users/users.service';
@@ -150,6 +151,14 @@ export class OfferService {
 
     let transactionXdr: string | undefined;
 
+    // On a counter-offer, bidderId/ownerId are reversed from their usual
+    // meaning (see Offer.parentOfferId) so the authorization check above
+    // keeps working unchanged. On-chain, the NFT owner and buyer are
+    // still the original ones, so they have to be un-reversed here.
+    const isCounter = Boolean(offer.parentOfferId);
+    const realOwnerId = isCounter ? offer.bidderId : callerId;
+    const realBidderId = isCounter ? callerId : offer.bidderId;
+
     const enableOnchain = this.configService.get<boolean>(
       'ENABLE_ONCHAIN_SETTLEMENT',
     );
@@ -157,8 +166,8 @@ export class OfferService {
       try {
         transactionXdr = await this.settlementClient.acceptOffer({
           offerId: offer.id,
-          owner: callerId,
-          bidder: offer.bidderId,
+          owner: realOwnerId,
+          bidder: realBidderId,
           nftContractId: offer.nftContractId,
           nftTokenId: offer.nftTokenId,
           amount: String(offer.amount),
@@ -187,12 +196,17 @@ export class OfferService {
       .andWhere('status = :status', { status: OfferStatus.PENDING })
       .execute();
 
-    // Notify the bidder about accepted offer
+    // Notify the other party. offer.bidderId is whoever proposed this
+    // offer's price — the original bidder on a plain offer, the original
+    // owner on a counter-offer — so this notifies the right person either
+    // way without needing to branch on isCounter.
     this.notificationsService.notifyUser(
       offer.bidderId,
-      'offer.accepted',
-      'Your Offer Was Accepted',
-      `Your offer of ${offer.amount} XLM has been accepted`,
+      isCounter ? 'offer.counter_accepted' : 'offer.accepted',
+      isCounter ? 'Your Counter-Offer Was Accepted' : 'Your Offer Was Accepted',
+      isCounter
+        ? `Your counter-offer of ${offer.amount} XLM has been accepted`
+        : `Your offer of ${offer.amount} XLM has been accepted`,
       {
         offerId: saved.id,
         nftContractId: offer.nftContractId,
@@ -226,9 +240,128 @@ export class OfferService {
     return this.offerRepo.save(offer);
   }
 
-  async findOne(offerId: string): Promise<Offer> {
+  /**
+   * NFT owner proposes a different price on a pending offer (#814) instead
+   * of accepting or rejecting it outright. Marks the original COUNTERED
+   * and creates a new PENDING offer linked via parentOfferId, with
+   * bidderId/ownerId reversed so the original bidder can accept/decline it
+   * through the existing accept()/decline() authorization checks.
+   */
+  async counter(
+    offerId: string,
+    callerId: string,
+    dto: CounterOfferDto,
+  ): Promise<Offer> {
+    const original = await this.offerRepo.findOne({ where: { id: offerId } });
+    if (!original) throw new NotFoundException('Offer not found');
+
+    if (original.ownerId !== callerId) {
+      throw new ForbiddenException('Only the NFT owner can counter this offer');
+    }
+
+    if (original.status !== OfferStatus.PENDING) {
+      throw new BadRequestException(
+        `Offer is not in PENDING state (current: ${original.status})`,
+      );
+    }
+
+    if (original.expiresAt <= new Date()) {
+      original.status = OfferStatus.EXPIRED;
+      await this.offerRepo.save(original);
+      throw new BadRequestException('This offer has expired');
+    }
+
+    if (!original.bidderId) {
+      throw new BadRequestException('Offer account is no longer available');
+    }
+
+    const expiresAt = new Date(dto.expiresAt);
+    if (expiresAt <= new Date()) {
+      throw new BadRequestException('Expiration date must be in the future');
+    }
+
+    original.status = OfferStatus.COUNTERED;
+    await this.offerRepo.save(original);
+
+    const counter = this.offerRepo.create({
+      bidderId: original.ownerId,
+      ownerId: original.bidderId,
+      nftContractId: original.nftContractId,
+      nftTokenId: original.nftTokenId,
+      amount: dto.amount,
+      currency: original.currency,
+      expiresAt,
+      status: OfferStatus.PENDING,
+      parentOfferId: original.id,
+    });
+
+    const saved = await this.offerRepo.save(counter);
+
+    this.notificationsService.notifyUser(
+      original.bidderId,
+      'offer.countered',
+      'Owner Sent a Counter-Offer',
+      `The owner countered your offer with ${dto.amount} XLM`,
+      {
+        offerId: saved.id,
+        parentOfferId: original.id,
+        nftContractId: original.nftContractId,
+        nftTokenId: original.nftTokenId,
+        amount: dto.amount,
+      },
+    );
+
+    this.logger.log(
+      `Offer countered: original=${original.id} counter=${saved.id} owner=${callerId} bidder=${original.bidderId} amount=${dto.amount} XLM`,
+    );
+
+    return saved;
+  }
+
+  /**
+   * Declines a pending offer outright (#814) — reuses accept()'s
+   * authorization (only the NFT owner, i.e. offer.ownerId, may act on it),
+   * which on a counter-offer is the original bidder declining the
+   * counter.
+   */
+  async decline(offerId: string, callerId: string): Promise<Offer> {
     const offer = await this.offerRepo.findOne({ where: { id: offerId } });
     if (!offer) throw new NotFoundException('Offer not found');
-    return offer;
+
+    if (offer.ownerId !== callerId) {
+      throw new ForbiddenException('Only the NFT owner can decline this offer');
+    }
+
+    if (offer.status !== OfferStatus.PENDING) {
+      throw new BadRequestException(
+        `Offer cannot be declined (current: ${offer.status})`,
+      );
+    }
+
+    offer.status = OfferStatus.REJECTED;
+    return this.offerRepo.save(offer);
+  }
+
+  async findOne(
+    offerId: string,
+  ): Promise<Offer & { parentOffer?: Offer; counterOffers?: Offer[] }> {
+    const offer = await this.offerRepo.findOne({ where: { id: offerId } });
+    if (!offer) throw new NotFoundException('Offer not found');
+
+    const [parentOffer, counterOffers] = await Promise.all([
+      offer.parentOfferId
+        ? this.offerRepo.findOne({ where: { id: offer.parentOfferId } })
+        : Promise.resolve(null),
+      this.offerRepo.find({
+        where: { parentOfferId: offer.id },
+        order: { createdAt: 'ASC' },
+      }),
+    ]);
+
+    return {
+      ...offer,
+      parentOffer: parentOffer ?? undefined,
+      counterOffers: counterOffers.length ? counterOffers : undefined,
+    };
   }
 }
