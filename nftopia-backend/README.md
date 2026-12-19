@@ -134,6 +134,13 @@ DB_POOL_SIZE=20
 DB_IDLE_TIMEOUT_MS=30000
 DB_CONNECTION_TIMEOUT_MS=10000
 
+# Schema management: synchronize auto-applies entity changes directly to
+# the database with no history and no review. It's on by default only
+# when NODE_ENV=development; set it explicitly to override either way.
+# Everywhere else, the app runs the committed migrations in src/migrations
+# on boot instead. See "Database Migrations" below.
+# DB_SYNCHRONIZE=true
+
 REDIS_HOST=localhost
 REDIS_PORT=6379
 
@@ -159,6 +166,26 @@ Notes:
 - `docker-compose.yml` uses `DB_USER`, `DB_PASSWORD`, and `DB_NAME` directly, so those must exist even if `DATABASE_URL` is set.
 - The default example file points PostgreSQL at port `5432`, but the compose file exposes it on `5433`.
 
+## 🗄️ Database Migrations
+
+Both TypeORM connections (`app.module.ts` for REST, `graphql.module.ts` for GraphQL) resolve `synchronize`/`migrationsRun` the same way, via `getDatabaseSyncConfig` (`src/config/database.config.ts`):
+
+- `synchronize` is on by default only when `NODE_ENV=development` — it applies whatever the entities currently look like directly to the connected database, with no migration history and no review. Set `DB_SYNCHRONIZE=true`/`false` to override either way in any environment.
+- `migrationsRun` is the complement — it runs the committed migrations in `src/migrations/*.ts` on boot whenever `synchronize` isn't already doing the job. This is what staging/production actually run.
+
+Migrations are plain TypeORM migration classes, managed with the TypeORM CLI against `src/data-source.ts`:
+
+| Command | Description |
+| --- | --- |
+| `npm run migration:generate -- src/migrations/<Name>` | Diff the entities against a connected database and generate a migration for the difference |
+| `npm run migration:run` | Apply pending migrations |
+| `npm run migration:revert` | Roll back the most recently applied migration |
+| `npm run migration:check-drift` | Fail if the entities and the committed migrations disagree (used in CI) |
+
+CI runs `migration:run` against an empty `postgres:16-alpine` service, then `migration:check-drift`, so a mismatch between an entity change and its migration fails the build instead of only ever surfacing through `synchronize` in someone's local dev database.
+
+The previous `migrations/*.sql` directory (raw SQL, nothing ever executed it) has been removed — it had already drifted from the entities it was meant to describe (three mutually-incompatible `create_collections` attempts, no `users` table at all). `src/migrations/*.ts` was generated from and verified against the current entities and is the only migration history going forward.
+
 ## 🛠️ Available Scripts
 
 | Command | Description |
@@ -173,6 +200,7 @@ Notes:
 | `npm run test:cov` | Generate coverage |
 | `npm run lint` | Run ESLint with fixes |
 | `npm run format` | Format source and test files |
+| `npm run migration:generate` / `:run` / `:revert` / `:check-drift` | See "Database Migrations" above |
 
 ## 🔌 API Surface
 
