@@ -1104,6 +1104,7 @@ fn entrypoint_guard_audit() {
         "accept_trade",
         "execute_trade",
         "create_bundle",
+        "execute_bundle",
         "cancel_transaction",
         "initiate_dispute",
         "vote_on_dispute",
@@ -2915,6 +2916,150 @@ fn test_bundle_creation_with_native_xlm() {
     });
     let id = client.create_bundle(&seller, &items, &500_000i128, &asset, &86400u64);
     assert!(id > 0);
+}
+
+// ─── Royalty/fee enforcement on bundles, trades and swaps (#802) ───────────
+
+#[test]
+fn test_execute_bundle_pays_each_items_own_royalty_and_fee() {
+    use crate::types::{NFTItem, RoyaltyDistribution};
+    let (env, cid, client, admin) = new_env();
+    let asset = Asset::NativeXLM;
+    let seller = Address::generate(&env);
+    let buyer = Address::generate(&env);
+    let creator1 = Address::generate(&env);
+    let creator2 = Address::generate(&env);
+    let nft = env.register(MockEscrowNft, ());
+    reg(&env, &cid, &nft, &creator1, &admin, &asset);
+    MockEscrowNftClient::new(&env, &nft).set_owner(&seller);
+    client.add_supported_asset(&admin, &asset);
+
+    // A second item on the same NFT contract but a different token id, with
+    // its own, different creator and royalty percentage.
+    env.as_contract(&cid, || {
+        RoyaltyDistributor::set_royalty_info(&env, &nft, 2, &creator2, 1_000, &creator2).unwrap();
+    });
+
+    let dummy_royalty = |addr: &Address| RoyaltyDistribution {
+        creator_address: addr.clone(),
+        creator_percentage: 0,
+        seller_address: addr.clone(),
+        seller_percentage: 0,
+        platform_address: addr.clone(),
+        platform_percentage: 0,
+        total_amount: 0,
+        amounts: soroban_sdk::Map::new(&env),
+    };
+    let mut items = soroban_sdk::Vec::new(&env);
+    items.push_back(NFTItem {
+        nft_address: nft.clone(),
+        token_id: 1,
+        royalty_info: dummy_royalty(&creator1),
+    });
+    items.push_back(NFTItem {
+        nft_address: nft.clone(),
+        token_id: 2,
+        royalty_info: dummy_royalty(&creator2),
+    });
+
+    let total_price = 300_000i128;
+    let bundle_id = client.create_bundle(&seller, &items, &total_price, &asset, &86400u64);
+
+    let sac = client.get_native_xlm_sac().unwrap();
+    let sac_admin = token::StellarAssetClient::new(&env, &sac);
+    let balances = token::Client::new(&env, &sac);
+    sac_admin.mint(&buyer, &total_price);
+
+    let result = client.execute_bundle(&bundle_id, &buyer, &total_price);
+    assert!(result.success);
+    assert!(result.distributed_royalties);
+    assert!(result.collected_platform_fee);
+
+    // Each item's 150,000 share: item 1 at 5% royalty + 2.5% platform fee,
+    // item 2 at 10% royalty + 2.5% platform fee (first-time buyer, so no
+    // dynamic-fee discount applies — matches the flat platform_fee_bps).
+    assert_eq!(balances.balance(&creator1), 7_500); // 150_000 * 5%
+    assert_eq!(balances.balance(&creator2), 15_000); // 150_000 * 10%
+    let platform_fee_per_item = 3_750; // 150_000 * 2.5%
+    assert_eq!(
+        balances.balance(&seller),
+        150_000 - 7_500 - platform_fee_per_item + 150_000 - 15_000 - platform_fee_per_item
+    );
+    assert_eq!(balances.balance(&buyer), 0);
+    let total_platform_fee = platform_fee_per_item * 2;
+    assert_eq!(balances.balance(&cid), total_platform_fee);
+    assert_eq!(client.get_accumulated_fees(&asset), total_platform_fee);
+}
+
+#[test]
+fn test_create_trade_never_charges_a_fee_for_a_pure_nft_for_nft_swap() {
+    use crate::types::NFTItem;
+    let (env, _cid, client, admin) = new_env();
+    let asset = Asset::NativeXLM;
+    let initiator = Address::generate(&env);
+    let counterparty = Address::generate(&env);
+    let nft1 = Address::generate(&env);
+    let nft2 = Address::generate(&env);
+    let creator = Address::generate(&env);
+    reg(&env, &_cid, &nft1, &creator, &admin, &asset);
+
+    let dummy_royalty = crate::types::RoyaltyDistribution {
+        creator_address: creator.clone(),
+        creator_percentage: 0,
+        seller_address: creator.clone(),
+        seller_percentage: 0,
+        platform_address: creator.clone(),
+        platform_percentage: 0,
+        total_amount: 0,
+        amounts: soroban_sdk::Map::new(&env),
+    };
+    let mut initiator_nfts = soroban_sdk::Vec::new(&env);
+    initiator_nfts.push_back(NFTItem {
+        nft_address: nft1,
+        token_id: 1,
+        royalty_info: dummy_royalty.clone(),
+    });
+    let mut counterparty_nfts = soroban_sdk::Vec::new(&env);
+    counterparty_nfts.push_back(NFTItem {
+        nft_address: nft2,
+        token_id: 1,
+        royalty_info: dummy_royalty,
+    });
+
+    let trade_id = client.create_trade(
+        &initiator,
+        &Some(counterparty),
+        &initiator_nfts,
+        &counterparty_nfts,
+        &86400u64,
+    );
+
+    // A pure NFT-for-NFT trade has no payment leg: no royalty, no fee —
+    // documented and enforced as a deliberate rule (#802), not a TODO.
+    assert_eq!(client.get_accumulated_fees(&asset), 0);
+    let _ = trade_id;
+}
+
+#[test]
+fn test_execute_swap_distributes_royalty_and_fee_on_the_payment_leg() {
+    let (env, cid, client, seller, _nft, currency, txid) = new_swap_env();
+    fund_swap(&env, &cid, &seller, &_nft, &currency, txid);
+
+    let result = env
+        .as_contract(&cid, || AtomicSwapEngine::execute_swap(&env, txid, &seller))
+        .unwrap();
+
+    assert!(result.success);
+    assert!(result.distributed_royalties);
+    assert!(result.collected_platform_fee);
+
+    // SALE_PRICE at 500 bps royalty (via `reg`) and the default 250 bps
+    // platform fee — the same computation `execute_sale` performs,
+    // reflected in real contract state (not a hardcoded placeholder).
+    let expected_royalty = SALE_PRICE * 500 / 10_000;
+    let expected_fee = SALE_PRICE * 250 / 10_000;
+    assert!(expected_royalty > 0 && expected_fee > 0);
+    assert_eq!(client.get_accumulated_fees(&currency), expected_fee);
 }
 
 #[test]
