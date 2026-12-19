@@ -235,6 +235,72 @@ admin via `update_swap_timeout_config()`:
 | `ledger_tolerance_blocks` | 5 | Ledgers past projected expiry before confirming |
 | `escrow_buffer_seconds` | 86400 | Added to swap expiry for the escrow backstop |
 
+## Storage TTL Extension Policy
+
+On Soroban, an instance or persistent entry whose TTL (time-to-live, in
+ledgers) lapses is archived and must be restored — at a cost, and only by
+whoever kept a copy of its pre-archival state — before it can be read again.
+A long-running auction, an open dispute or an escrowed sale that goes
+untouched for a while risks becoming unreadable this way if nothing ever
+bumps its TTL.
+
+Every `storage/*.rs` module now extends TTL on the state it manages, using
+the shared constants and helper in `storage/ttl.rs`:
+
+- **Instance storage** (`auction_store`, `dispute_store`,
+  `transaction_store`, `blocklist_store`) — these four modules keep every
+  auction, dispute, sale, trade, bundle and blocklist entry in `Map`s inside
+  the contract's single instance storage bucket. `extend_instance_ttl()` is
+  called from every state-changing entrypoint in those modules (bumping the
+  whole bucket protects every `Map` inside it with one call).
+- **Persistent storage** (`allowlist_store`) — each allowed token/NFT
+  contract is its own persistent entry, keyed by address, so its TTL is
+  extended individually on every read (`is_token_allowed`/`is_nft_allowed`)
+  and write (`set_token_allowed`/`set_nft_allowed`) of that entry.
+
+Both are extended to [`MAINNET_MAX_ENTRY_TTL_LEDGERS`] (518,400 ledgers,
+≈ 30 days at Pubnet's ~6s average ledger close time) — the network's hard
+ceiling on any entry's lifetime. That matches this contract's own
+`max_swap_duration` (30 days, see above): an escrow can legitimately stay
+open for the contract's full allowed swap duration, so its backing storage
+must stay live for at least that long too. The threshold at which a bump is
+actually issued equals the extend-to target itself, which guarantees at
+least that many ledgers remain after any call regardless of which branch the
+host's `extend_ttl` takes — see the doc comment on `storage/ttl.rs` for the
+soundness argument (the same one `transaction_contract::dependency_resolver`
+uses for its own TTL bumps).
+
+[`MAINNET_MAX_ENTRY_TTL_LEDGERS`]: ./src/storage/ttl.rs
+
+## Per-Key Storage Migration (#801)
+
+`auction_store.rs`, `dispute_store.rs`, `transaction_store.rs` and
+`blocklist_store.rs` used to keep every auction, dispute, sale/trade/
+bundle, and blocked address inside a single `Map` value in instance
+storage (one `Map` per collection — e.g. every sale ever created lived in
+one `SALE_TRANSACTIONS` map). Instance storage is loaded with the contract
+instance on every call, so each new entry made every later call on *any*
+entry read and rewrite a bigger value, eventually hitting Soroban's size
+limits.
+
+Every module now stores each record under its own per-key persistent
+entry (`DataKey::Sale(id)`, `DataKey::Auction(id)`, etc.), with instance
+storage holding only small, fixed-size counters (`next_sale_id` and
+friends). Lookups that need "every record matching X" (`get_by_seller`,
+`get_by_initiator`, …) use a secondary index scoped to that one seller/
+initiator/etc. rather than a global list, capped at a few hundred ids per
+key — see each module's own `MAX_INDEXED_*` constant.
+
+**This is not an automatic migration.** A contract upgrading from the old
+layout must, before deploying this version, read out every entry from the
+old `Map`s (still reachable under their old instance-storage keys —
+`"sale_tx"`/`"trade_tx"`/`"bndl_tx"`, `"auctions"`/`"auc_bids"`/
+`"dutch_auc"`, `"disputes"`, and the string key `"blocked_addresses"`) and
+re-write each one under the new per-key scheme, rebuilding each module's
+secondary indexes from the same data. See the `# Migration note` doc
+comment at the top of each affected `storage/*.rs` file for the exact old
+key names and new `DataKey` variants involved.
+
 ## Testing
 
 Run tests with:

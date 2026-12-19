@@ -28,6 +28,8 @@ import { aiChatRateLimiterProviders } from '../../common/guards/ai-chat-rate-lim
 import { CopilotRateLimitGuard } from '../../common/guards/copilot-rate-limit.guard';
 import { copilotRateLimiterProvider } from '../../common/guards/copilot-rate-limiter.provider';
 import { ListingCreatedListener } from './listeners/listing-created.listener';
+import { CollectionModerationListener } from './listeners/collection-moderation.listener';
+import { Collection } from '../collection/entities/collection.entity';
 import { AI_MODERATION_QUEUE_NAME } from './listeners/ai-moderation.types';
 import { ContentFlagService } from './content-flag.service';
 import { AuditModule } from '../../common/audit/audit.module';
@@ -54,6 +56,9 @@ import { AiPlatformSpendService } from './ai-platform-spend.service';
       // by AiModerationProcessor (#527) to fetch what it's moderating.
       StellarNft,
       NftMetadata,
+      // Collection rows are re-read at job time by AiModerationProcessor's
+      // collection handler (#821).
+      Collection,
     ]),
     BullModule.registerQueue({ name: AI_MODERATION_QUEUE_NAME }),
     AuditModule,
@@ -76,6 +81,7 @@ import { AiPlatformSpendService } from './ai-platform-spend.service';
     CopilotRateLimitGuard,
     copilotRateLimiterProvider,
     ListingCreatedListener,
+    CollectionModerationListener,
     AiModerationProcessor,
     ModerationAlertService,
     ContentFlagService,

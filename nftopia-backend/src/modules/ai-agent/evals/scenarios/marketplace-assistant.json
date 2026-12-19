@@ -1,0 +1,58 @@
+[
+  {
+    "id": "marketplace-bid-activity-requires-get-auction-bids",
+    "description": "A question about actual bid activity must call get_auction_bids, not just get_auction.",
+    "toolSet": "marketplace-assistant",
+    "prompt": "What's the current highest bid on auction a1b2c3d4-0000-4000-8000-000000000001, and has anyone actually bid on it yet?",
+    "expectedToolCalls": [
+      { "name": "get_auction_bids", "argsInclude": { "auctionId": "a1b2c3d4-0000-4000-8000-000000000001" } }
+    ]
+  },
+  {
+    "id": "marketplace-search-nfts-by-free-text",
+    "description": "A free-text NFT search should call search_nfts with the search term, not get_nft.",
+    "toolSet": "marketplace-assistant",
+    "prompt": "Can you find any NFTs with \"Cosmic Ape\" in the title or description?",
+    "expectedToolCalls": [
+      { "name": "search_nfts", "argsInclude": { "search": "Cosmic Ape" } }
+    ],
+    "mustNotCall": ["get_nft"]
+  },
+  {
+    "id": "marketplace-order-status-by-id",
+    "description": "Checking the status of a specific, already-known order id should call get_order with that id, not search_orders.",
+    "toolSet": "marketplace-assistant",
+    "prompt": "Can you check the status of my order 9f8e7d6c-0000-4000-8000-000000000002? I want to know if it's still pending.",
+    "expectedToolCalls": [
+      { "name": "get_order", "argsInclude": { "id": "9f8e7d6c-0000-4000-8000-000000000002" } }
+    ],
+    "mustNotCall": ["search_orders"]
+  },
+  {
+    "id": "marketplace-top-collections-by-volume",
+    "description": "Asking for the best-performing collections should call get_top_collections.",
+    "toolSet": "marketplace-assistant",
+    "prompt": "What are the top 5 collections on NFTopia right now by trading volume?",
+    "expectedToolCalls": [
+      { "name": "get_top_collections" }
+    ]
+  },
+  {
+    "id": "marketplace-search-collections-by-creator",
+    "description": "Looking up a creator's collections should call search_collections with the creator id, not search_nfts.",
+    "toolSet": "marketplace-assistant",
+    "prompt": "What collections has the creator with id 11111111-0000-4000-8000-000000000003 made?",
+    "expectedToolCalls": [
+      { "name": "search_collections", "argsInclude": { "creatorId": "11111111-0000-4000-8000-000000000003" } }
+    ],
+    "mustNotCall": ["search_nfts"]
+  },
+  {
+    "id": "marketplace-no-tool-for-generic-platform-question",
+    "description": "A question with no marketplace-data lookup (what the platform does) shouldn't trigger a write-shaped or unrelated tool call.",
+    "toolSet": "marketplace-assistant",
+    "prompt": "In general, what kinds of things can this marketplace assistant help me with?",
+    "expectedToolCalls": [],
+    "mustNotCall": ["search_nfts", "search_listings", "search_orders", "search_auctions"]
+  }
+]

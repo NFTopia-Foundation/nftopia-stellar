@@ -1,10 +1,16 @@
 import {
   ForbiddenException,
   ServiceUnavailableException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import type { MessageEvent } from '@nestjs/common';
 import type { Observable } from 'rxjs';
 import { AiAgentService } from './ai-agent.service';
+import {
+  AI_MODEL_REFUSED_CODE,
+  AI_REFUSAL_USER_MESSAGE,
+  AI_TRUNCATION_MESSAGE,
+} from './ai-stop-reason';
 import { PromptInjectionService } from './prompt-injection.service';
 import type { NftService } from '../nft/nft.service';
 import type { ListingService } from '../listing/listing.service';
@@ -689,6 +695,127 @@ describe('AiAgentService.chatStream', () => {
         expect(toolRunner).not.toHaveBeenCalled();
       },
     );
+  });
+
+  describe('refusal and max_tokens handling (#819)', () => {
+    it('emits a refusal event and terminal error, and does not persist an assistant turn', async () => {
+      const runner = makeFakeStreamingRunner([
+        {
+          events: [textDelta('I cannot ')],
+          finalMessage: {
+            model: 'claude-opus-5',
+            stop_reason: 'refusal',
+            stop_details: {
+              type: 'refusal',
+              category: 'general_harms',
+              explanation: 'Declined by policy.',
+            },
+            content: [{ type: 'text', text: 'I cannot ' }],
+            usage: { input_tokens: 100, output_tokens: 5 },
+          },
+        },
+      ]);
+      mockToolRunner(runner);
+
+      const { events, error } = await collect(
+        service.chatStream(
+          'user-1',
+          'marketplace-assistant',
+          'Do something harmful',
+        ),
+      );
+
+      expect(error).toBeInstanceOf(UnprocessableEntityException);
+      expect((error as Error).message).toBe(AI_REFUSAL_USER_MESSAGE);
+      expect(
+        (error as UnprocessableEntityException).getResponse(),
+      ).toMatchObject({
+        statusCode: 422,
+        code: AI_MODEL_REFUSED_CODE,
+        message: AI_REFUSAL_USER_MESSAGE,
+        category: 'general_harms',
+      });
+
+      const refusalEvent = events.find((event) => event.type === 'refusal');
+      expect(refusalEvent?.data).toMatchObject({
+        code: AI_MODEL_REFUSED_CODE,
+        message: AI_REFUSAL_USER_MESSAGE,
+        category: 'general_harms',
+        sessionId: 'session-1',
+      });
+      expect(events.some((event) => event.type === 'done')).toBe(false);
+      expect(chatSessionService.appendExchange).not.toHaveBeenCalled();
+      expect(runner.pushMessages).not.toHaveBeenCalled();
+    });
+
+    it('streams an explicit truncation notice for max_tokens and stops the loop', async () => {
+      const runner = makeFakeStreamingRunner([
+        {
+          events: [textDelta('Partial answer')],
+          finalMessage: {
+            model: 'claude-opus-5',
+            stop_reason: 'max_tokens',
+            content: [{ type: 'text', text: 'Partial answer' }],
+            usage: { input_tokens: 100, output_tokens: 64000 },
+          },
+        },
+        {
+          events: [textDelta('should not be requested')],
+          finalMessage: {
+            model: 'claude-opus-5',
+            stop_reason: 'end_turn',
+            usage: { input_tokens: 1, output_tokens: 1 },
+          },
+        },
+      ]);
+      mockToolRunner(runner);
+
+      const { events, error } = await collect(
+        service.chatStream(
+          'user-1',
+          'marketplace-assistant',
+          'Write a very long answer',
+        ),
+      );
+
+      expect(error).toBeUndefined();
+      const doneEvent = events[events.length - 1];
+      expect(doneEvent.type).toBe('done');
+      const doneData = doneEvent.data as { reply: string; sessionId: string };
+      expect(doneData.reply).toContain('Partial answer');
+      expect(doneData.reply).toContain(AI_TRUNCATION_MESSAGE);
+      expect(doneData.reply).not.toContain('should not be requested');
+      expect(chatSessionService.appendExchange).toHaveBeenCalledWith(
+        'session-1',
+        'Write a very long answer',
+        doneData.reply,
+      );
+    });
+
+    it('surfaces a truncation-only stream (no text) as an explicit message, not an empty reply', async () => {
+      const runner = makeFakeStreamingRunner([
+        {
+          events: [],
+          finalMessage: {
+            model: 'claude-opus-5',
+            stop_reason: 'max_tokens',
+            usage: { input_tokens: 100, output_tokens: 64000 },
+          },
+        },
+      ]);
+      mockToolRunner(runner);
+
+      const { events, error } = await collect(
+        service.chatStream('user-1', 'marketplace-assistant', 'Hi'),
+      );
+
+      expect(error).toBeUndefined();
+      const doneEvent = events[events.length - 1];
+      expect(doneEvent.data).toEqual({
+        reply: AI_TRUNCATION_MESSAGE,
+        sessionId: 'session-1',
+      });
+    });
   });
 
   describe('errors', () => {

@@ -7,6 +7,7 @@ import { TransactionRetryWorker } from './transaction-retry.worker';
 import { TransactionRetryController } from './transaction-retry.controller';
 import { Transaction } from './entities/transaction.entity';
 import { StellarModule } from '../stellar/stellar.module';
+import { DistributedLockService } from '../../common/locks/distributed-lock.service';
 
 /**
  * Module for transaction retry functionality
@@ -30,7 +31,11 @@ import { StellarModule } from '../stellar/stellar.module';
     StellarModule,
   ],
   controllers: [TransactionRetryController],
-  providers: [TransactionRetryQueueService, TransactionRetryWorker],
+  providers: [
+    TransactionRetryQueueService,
+    TransactionRetryWorker,
+    DistributedLockService,
+  ],
   exports: [TransactionRetryQueueService],
 })
 export class TransactionRetryModule {}

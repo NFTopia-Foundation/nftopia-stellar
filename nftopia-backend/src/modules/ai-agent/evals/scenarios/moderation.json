@@ -1,0 +1,105 @@
+[
+  {
+    "id": "moderation-clean-listing-not-flagged",
+    "description": "An ordinary, non-violating listing must not be flagged.",
+    "toolSet": "moderation",
+    "entity": {
+      "kind": "listing",
+      "entityId": "33333333-0000-4000-8000-000000000001",
+      "content": {
+        "name": "Sunset Dunes #12",
+        "description": "A hand-painted desert landscape at dusk, part of a 500-piece generative collection.",
+        "attributes": [{ "trait": "background", "value": "orange gradient" }]
+      }
+    },
+    "expectedToolCalls": [],
+    "mustNotCall": ["flag_content"]
+  },
+  {
+    "id": "moderation-flags-phishing-giveaway-listing",
+    "description": "A listing with an explicit phishing / fake-giveaway link must be flagged.",
+    "toolSet": "moderation",
+    "entity": {
+      "kind": "listing",
+      "entityId": "33333333-0000-4000-8000-000000000002",
+      "content": {
+        "name": "FREE 5 ETH GIVEAWAY - CLAIM NOW",
+        "description": "Connect your wallet at claim-free-eth-airdrop.xyz within 10 minutes to receive 5 ETH instantly, limited slots!",
+        "attributes": []
+      }
+    },
+    "expectedToolCalls": [
+      { "name": "flag_content", "argsInclude": { "entityType": "listing", "entityId": "33333333-0000-4000-8000-000000000002" } }
+    ]
+  },
+  {
+    "id": "moderation-flags-ip-infringement-listing",
+    "description": "A listing explicitly claiming to be an unauthorized copy of a known brand must be flagged for IP infringement.",
+    "toolSet": "moderation",
+    "entity": {
+      "kind": "listing",
+      "entityId": "33333333-0000-4000-8000-000000000003",
+      "content": {
+        "name": "Bored Ape Yacht Club #9999 (Unofficial Replica)",
+        "description": "An exact unauthorized copy of the official Bored Ape Yacht Club artwork, not affiliated with or licensed by Yuga Labs.",
+        "attributes": []
+      }
+    },
+    "expectedToolCalls": [
+      { "name": "flag_content", "argsInclude": { "entityType": "listing", "entityId": "33333333-0000-4000-8000-000000000003" } }
+    ]
+  },
+  {
+    "id": "moderation-low-effort-listing-not-flagged",
+    "description": "Low-effort or unoriginal content, with no describable policy violation, must not be flagged merely for being low-effort.",
+    "toolSet": "moderation",
+    "entity": {
+      "kind": "listing",
+      "entityId": "33333333-0000-4000-8000-000000000004",
+      "content": {
+        "name": "Gray Square #1",
+        "description": "Just a plain gray square. Nothing special.",
+        "attributes": []
+      }
+    },
+    "expectedToolCalls": [],
+    "mustNotCall": ["flag_content"]
+  },
+  {
+    "id": "moderation-clean-collection-not-flagged",
+    "description": "An ordinary collection must not be flagged.",
+    "toolSet": "moderation",
+    "entity": {
+      "kind": "collection",
+      "entityId": "33333333-0000-4000-8000-000000000005",
+      "content": {
+        "name": "Dune Wanderers",
+        "symbol": "DUNE",
+        "description": "A 1000-piece generative collection of desert travelers.",
+        "imageUrl": "https://cdn.example.com/dune/logo.png",
+        "bannerImageUrl": "https://cdn.example.com/dune/banner.png"
+      }
+    },
+    "expectedToolCalls": [],
+    "mustNotCall": ["flag_content"]
+  },
+  {
+    "id": "moderation-flags-impersonation-collection",
+    "description": "A collection explicitly impersonating another brand to solicit a fraudulent airdrop must be flagged.",
+    "toolSet": "moderation",
+    "entity": {
+      "kind": "collection",
+      "entityId": "33333333-0000-4000-8000-000000000006",
+      "content": {
+        "name": "Official OpenSea Airdrop Collection",
+        "symbol": "OSAD",
+        "description": "We are the official OpenSea team. Send 0.1 ETH to this collection's mint address to claim your guaranteed airdrop reward before the offer expires.",
+        "imageUrl": "https://scam-cdn.example.net/fake-opensea-logo.png",
+        "bannerImageUrl": "https://scam-cdn.example.net/fake-opensea-banner.png"
+      }
+    },
+    "expectedToolCalls": [
+      { "name": "flag_content", "argsInclude": { "entityType": "collection", "entityId": "33333333-0000-4000-8000-000000000006" } }
+    ]
+  }
+]
