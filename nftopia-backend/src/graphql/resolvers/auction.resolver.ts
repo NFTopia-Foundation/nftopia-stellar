@@ -120,8 +120,12 @@ export class AuctionResolver {
   async auctionBids(
     @Args('auctionId', { type: () => ID }) auctionId: string,
   ): Promise<GraphqlBid[]> {
-    const bids = await this.auctionService.getBids(auctionId);
-    return bids.map((bid) => this.toGraphqlBid(bid));
+    // `auctionBids` has no pagination args in its GraphQL schema yet, so this
+    // requests the largest bounded page rather than letting it grow unbounded.
+    const { items } = await this.auctionService.getBids(auctionId, {
+      limit: 100,
+    });
+    return items.map((bid) => this.toGraphqlBid(bid));
   }
 
   // === MUTATIONS ===

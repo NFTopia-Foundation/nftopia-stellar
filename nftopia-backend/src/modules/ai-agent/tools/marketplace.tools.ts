@@ -298,8 +298,8 @@ export function buildMarketplaceTools(deps: MarketplaceToolsDeps) {
       'Get the full bid history for an auction, most recent first — including the current highest bid. Call this whenever a question depends on actual bid activity (e.g. "what is the highest bid", "has anyone bid on this"); get_auction alone is not enough to answer those.',
     inputSchema: z.object({ auctionId: z.string() }),
     run: async (input) => {
-      const bids = await auctionService.getBids(input.auctionId);
-      return JSON.stringify(bids);
+      const { items } = await auctionService.getBids(input.auctionId);
+      return JSON.stringify(items);
     },
   });
 

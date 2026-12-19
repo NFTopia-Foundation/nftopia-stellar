@@ -6,13 +6,14 @@ import {
   Logger,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Brackets, In, Repository, DataSource } from 'typeorm';
+import { Brackets, Equal, In, LessThan, Repository, DataSource } from 'typeorm';
 import { Auction } from './entities/auction.entity';
 import { Bid } from './entities/bid.entity';
 import { CreateAuctionDto } from './dto/create-auction.dto';
 import { PlaceBidDto } from './dto/place-bid.dto';
 import { AuctionQueryDto } from './dto/auction-query.dto';
-import { AuctionStatus } from './interfaces/auction.interface';
+import { GetBidsQueryDto } from './dto/get-bids-query.dto';
+import { AuctionStatus, BidPageResult } from './interfaces/auction.interface';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { StellarNft } from '../../nft/entities/stellar-nft.entity';
 import { User } from '../../users/user.entity';
@@ -22,6 +23,31 @@ import { TransactionService } from '../transaction/transaction.service';
 import { TransactionState } from '../transaction/enums/transaction-state.enum';
 import { NotificationsService } from '../notifications/notifications.service';
 import { extendAuctionForLastMinuteBid } from './anti-sniping';
+
+const DEFAULT_BIDS_PAGE_SIZE = 20;
+const MAX_BIDS_PAGE_SIZE = 100;
+
+interface BidsCursor {
+  createdAt: Date;
+  id: string;
+}
+
+function encodeBidsCursor(bid: Pick<Bid, 'createdAt' | 'id'>): string {
+  return Buffer.from(
+    JSON.stringify({ createdAt: bid.createdAt.toISOString(), id: bid.id }),
+  ).toString('base64url');
+}
+
+function decodeBidsCursor(cursor: string): BidsCursor {
+  try {
+    const decoded = JSON.parse(
+      Buffer.from(cursor, 'base64url').toString('utf8'),
+    ) as { createdAt: string; id: string };
+    return { createdAt: new Date(decoded.createdAt), id: decoded.id };
+  } catch {
+    throw new BadRequestException('Invalid bids pagination cursor');
+  }
+}
 
 @Injectable()
 export class AuctionService {
@@ -200,11 +226,39 @@ export class AuctionService {
     return qb.getMany();
   }
 
-  async getBids(auctionId: string) {
-    return this.bidRepo.find({
-      where: { auctionId },
-      order: { createdAt: 'DESC' },
+  async getBids(
+    auctionId: string,
+    query: GetBidsQueryDto = {},
+  ): Promise<BidPageResult<Bid>> {
+    const limit = Math.min(
+      query.limit ?? DEFAULT_BIDS_PAGE_SIZE,
+      MAX_BIDS_PAGE_SIZE,
+    );
+    const cursor = query.cursor ? decodeBidsCursor(query.cursor) : undefined;
+
+    const where = cursor
+      ? [
+          { auctionId, createdAt: LessThan(cursor.createdAt) },
+          {
+            auctionId,
+            createdAt: Equal(cursor.createdAt),
+            id: LessThan(cursor.id),
+          },
+        ]
+      : { auctionId };
+
+    const rows = await this.bidRepo.find({
+      where,
+      order: { createdAt: 'DESC', id: 'DESC' },
+      take: limit + 1,
     });
+
+    const hasMore = rows.length > limit;
+    const items = hasMore ? rows.slice(0, limit) : rows;
+    const last = items[items.length - 1];
+    const nextCursor = hasMore && last ? encodeBidsCursor(last) : undefined;
+
+    return { items, nextCursor };
   }
 
   /**

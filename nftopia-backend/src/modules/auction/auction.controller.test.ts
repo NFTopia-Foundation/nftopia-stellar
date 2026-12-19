@@ -106,25 +106,36 @@ describe('AuctionController', () => {
   });
 
   describe('bids', () => {
-    it('should return bids for auction', async () => {
+    it('should return a page of bids for auction', async () => {
       const mockBids = [
         { id: 'b1', amount: 10 },
         { id: 'b2', amount: 20 },
       ];
-      mockService.getBids.mockResolvedValueOnce(mockBids);
+      mockService.getBids.mockResolvedValueOnce({ items: mockBids });
 
-      const result = await controller.bids('a1');
+      const result = await controller.bids('a1', {});
 
-      expect(mockService.getBids).toHaveBeenCalledWith('a1');
-      expect(result).toEqual(mockBids);
+      expect(mockService.getBids).toHaveBeenCalledWith('a1', {});
+      expect(result).toEqual({ items: mockBids });
     });
 
-    it('should return empty array when no bids', async () => {
-      mockService.getBids.mockResolvedValueOnce([]);
+    it('passes cursor and limit query params through to the service', async () => {
+      mockService.getBids.mockResolvedValueOnce({ items: [] });
 
-      const result = await controller.bids('a1');
+      await controller.bids('a1', { cursor: 'abc', limit: 10 });
 
-      expect(result).toEqual([]);
+      expect(mockService.getBids).toHaveBeenCalledWith('a1', {
+        cursor: 'abc',
+        limit: 10,
+      });
+    });
+
+    it('should return no items when there are no bids', async () => {
+      mockService.getBids.mockResolvedValueOnce({ items: [] });
+
+      const result = await controller.bids('a1', {});
+
+      expect(result).toEqual({ items: [] });
     });
   });
 

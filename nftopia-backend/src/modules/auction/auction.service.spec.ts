@@ -7,7 +7,7 @@ import { StellarNft } from '../../nft/entities/stellar-nft.entity';
 import { AuctionStatus } from './interfaces/auction.interface';
 import { CreateAuctionDto } from './dto/create-auction.dto';
 import { PlaceBidDto } from './dto/place-bid.dto';
-import { DataSource } from 'typeorm';
+import { DataSource, Equal, LessThan } from 'typeorm';
 import {
   BadRequestException,
   NotFoundException,
@@ -271,19 +271,74 @@ describe('AuctionService', () => {
   });
 
   describe('getBids', () => {
-    it('should return bids for auction', async () => {
+    const bid = (id: string, createdAt: string) => ({
+      id,
+      amount: 10,
+      createdAt: new Date(createdAt),
+    });
+
+    it('returns the first page with no cursor, ordered newest first', async () => {
       const mockBids = [
-        { id: 'b1', amount: 10 },
-        { id: 'b2', amount: 20 },
+        bid('b2', '2026-01-02T00:00:00Z'),
+        bid('b1', '2026-01-01T00:00:00Z'),
       ];
       mockBidRepo.find.mockResolvedValueOnce(mockBids);
 
       const result = await service.getBids('a1');
-      expect(result).toEqual(mockBids);
+
+      expect(result).toEqual({ items: mockBids, nextCursor: undefined });
       expect(mockBidRepo.find).toHaveBeenCalledWith({
         where: { auctionId: 'a1' },
-        order: { createdAt: 'DESC' },
+        order: { createdAt: 'DESC', id: 'DESC' },
+        take: 21,
       });
+    });
+
+    it('fetches the next page via the cursor from the previous page', async () => {
+      const firstPage = Array.from({ length: 21 }, (_, i) =>
+        bid(
+          `b${21 - i}`,
+          `2026-01-${String(21 - i).padStart(2, '0')}T00:00:00Z`,
+        ),
+      );
+      mockBidRepo.find.mockResolvedValueOnce(firstPage);
+
+      const first = await service.getBids('a1', { limit: 20 });
+      expect(first.items).toHaveLength(20);
+      expect(first.nextCursor).toBeDefined();
+
+      mockBidRepo.find.mockResolvedValueOnce([]);
+      await service.getBids('a1', { limit: 20, cursor: first.nextCursor });
+
+      const lastOfFirstPage = first.items[first.items.length - 1];
+      expect(mockBidRepo.find).toHaveBeenLastCalledWith({
+        where: [
+          { auctionId: 'a1', createdAt: LessThan(lastOfFirstPage.createdAt) },
+          {
+            auctionId: 'a1',
+            createdAt: Equal(lastOfFirstPage.createdAt),
+            id: LessThan(lastOfFirstPage.id),
+          },
+        ],
+        order: { createdAt: 'DESC', id: 'DESC' },
+        take: 21,
+      });
+    });
+
+    it('caps the limit at the documented maximum', async () => {
+      mockBidRepo.find.mockResolvedValueOnce([]);
+
+      await service.getBids('a1', { limit: 500 as unknown as number });
+
+      expect(mockBidRepo.find).toHaveBeenCalledWith(
+        expect.objectContaining({ take: 101 }),
+      );
+    });
+
+    it('rejects an invalid cursor', async () => {
+      await expect(
+        service.getBids('a1', { cursor: 'not-base64-json' }),
+      ).rejects.toThrow('Invalid bids pagination cursor');
     });
   });
 

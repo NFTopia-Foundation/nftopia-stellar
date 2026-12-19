@@ -13,6 +13,7 @@ import { AuctionService } from './auction.service';
 import { CreateAuctionDto } from './dto/create-auction.dto';
 import { PlaceBidDto } from './dto/place-bid.dto';
 import { AuctionQueryDto } from './dto/auction-query.dto';
+import { GetBidsQueryDto } from './dto/get-bids-query.dto';
 import { AuctionStatus } from './interfaces/auction.interface';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import type { Request as ExpressRequest } from 'express';
@@ -43,9 +44,9 @@ export class AuctionController {
   }
 
   @Get(':id/bids')
-  async bids(@Param('id') id: string) {
+  async bids(@Param('id') id: string, @Query() query: GetBidsQueryDto) {
     await Promise.resolve();
-    return this.auctionService.getBids(id);
+    return this.auctionService.getBids(id, query);
   }
 
   @UseGuards(JwtAuthGuard)

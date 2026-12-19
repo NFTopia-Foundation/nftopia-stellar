@@ -721,6 +721,16 @@ impl MarketplaceSettlement {
     }
 
     /// Create a trade
+    /// `TradeTransaction` carries no price/currency — it is always a pure
+    /// NFT-for-NFT exchange with no fungible payment leg (#802). The rule
+    /// for that case is: no creator royalty and no platform fee, since
+    /// both are a percentage of a sale price that simply doesn't exist
+    /// here. `execute_trade` enforces this by never calling
+    /// `RoyaltyDistributor`/`FeeManager` at all; `platform_fee` below
+    /// stays `0` for the same reason, not as an unfinished placeholder.
+    /// A trade with a fungible payment leg is a bundle or a sale, not
+    /// this function — see `execute_bundle`/`execute_sale` for where that
+    /// case's royalty/fee enforcement actually lives.
     pub fn create_trade(
         env: Env,
         initiator: Address,
@@ -762,7 +772,10 @@ impl MarketplaceSettlement {
                 state: crate::types::TransactionState::Pending,
                 created_at: env.ledger().timestamp(),
                 expires_at: env.ledger().timestamp() + duration_seconds,
-                platform_fee: 0, // Would be calculated
+                // Always 0: a pure NFT-for-NFT trade has no payment leg to
+                // take a royalty/fee percentage of — see the doc comment
+                // on this function.
+                platform_fee: 0,
             };
 
             TradeTransactionStore::put(&env, &trade)?;
@@ -943,11 +956,160 @@ impl MarketplaceSettlement {
                 state: crate::types::TransactionState::Pending,
                 created_at: env.ledger().timestamp(),
                 expires_at: env.ledger().timestamp() + duration_seconds,
-                platform_fee: 0, // Would be calculated
+                // The real fee depends on each item's own registered royalty
+                // (#802), which can only be resolved at execution time —
+                // see `execute_bundle`, which overwrites this with the
+                // actual total collected.
+                platform_fee: 0,
             };
 
             BundleTransactionStore::put(&env, &bundle)?;
             Ok(bundle_id)
+        })
+    }
+
+    /// Execute a bundle sale (#802).
+    ///
+    /// There is no per-item price, so `total_price` is split evenly across
+    /// `items` (any remainder from integer division goes to the last item)
+    /// and each item's creator royalty and the platform's fee are computed
+    /// on its own share via `RoyaltyDistributor`/`FeeManager` — the same
+    /// functions `execute_sale` uses, just run once per item. This
+    /// requires every item's NFT to have royalty info already registered
+    /// via `RoyaltyDistributor::set_royalty_info`, exactly like a plain
+    /// sale already requires.
+    pub fn execute_bundle(
+        env: Env,
+        bundle_id: u64,
+        buyer: Address,
+        payment_amount: i128,
+    ) -> Result<ExecutionResult, SettlementError> {
+        buyer.require_auth();
+
+        // Check if bundles module is paused
+        PauseManager::check_module_not_paused(&env, ModuleType::Bundles)?;
+
+        // Check if buyer is blocked
+        if BlocklistStore::is_blocked(&env, &buyer) {
+            return Err(SettlementError::AddressBlocked);
+        }
+
+        ReentrancyGuard::execute(&env, &buyer, "execute_bundle", || {
+            let mut bundle = BundleTransactionStore::get(&env, bundle_id)?;
+
+            if bundle.state != crate::types::TransactionState::Pending {
+                return Err(SettlementError::InvalidState);
+            }
+
+            if time_utils::is_expired(bundle.expires_at, &env) {
+                return Err(SettlementError::Expired);
+            }
+
+            if payment_amount != bundle.total_price {
+                return Err(SettlementError::InvalidAmount);
+            }
+
+            let item_count = bundle.items.len();
+            if item_count == 0 {
+                return Err(SettlementError::InvalidAmount);
+            }
+
+            // Verify the seller still owns every item before moving
+            // anything.
+            for i in 0..item_count {
+                let item = bundle.items.get(i).unwrap();
+                if !asset_utils::check_nft_ownership(
+                    &item.nft_address,
+                    item.token_id,
+                    &bundle.seller,
+                    &env,
+                )? {
+                    return Err(SettlementError::Unauthorized);
+                }
+            }
+
+            // Collect the buyer's payment into the contract's own balance
+            // so the per-item distribution below can run before the
+            // seller is paid, the same pattern `execute_sale_swap` uses
+            // for a plain sale.
+            asset_utils::transfer_tokens(
+                &bundle.currency,
+                &buyer,
+                &env.current_contract_address(),
+                payment_amount,
+                &env,
+            )?;
+
+            let fee_config = FeeManager::get_fee_config(&env)?;
+            let item_count_i128 = item_count as i128;
+            let base_share = bundle.total_price / item_count_i128;
+            let remainder = bundle.total_price - base_share * item_count_i128;
+
+            let mut total_platform_fee: i128 = 0;
+            let mut distributed_royalties = true;
+
+            for i in 0..item_count {
+                let item = bundle.items.get(i).unwrap();
+                let share = if i == item_count - 1 {
+                    base_share + remainder
+                } else {
+                    base_share
+                };
+
+                if share > 0 {
+                    let item_platform_fee = FeeManager::calculate_fee(&env, share, &bundle.seller)?;
+                    let royalty_distribution = RoyaltyDistributor::calculate_royalties(
+                        &env,
+                        &item.nft_address,
+                        item.token_id,
+                        share,
+                        item_platform_fee,
+                        &bundle.seller,
+                        &fee_config.fee_recipient,
+                    )?;
+                    let distribution_result = RoyaltyDistributor::distribute_royalties(
+                        &env,
+                        bundle_id,
+                        &royalty_distribution,
+                        &bundle.currency,
+                        item_platform_fee,
+                    )?;
+                    FeeManager::collect_platform_fee(
+                        &env,
+                        distribution_result.platform_amount,
+                        &bundle.currency,
+                        &buyer,
+                    )?;
+
+                    total_platform_fee += distribution_result.platform_amount;
+                    distributed_royalties &= distribution_result.distribution_success;
+                }
+
+                // Transfer this item's NFT only after its own royalty/fee
+                // share has actually been collected.
+                asset_utils::transfer_nft(
+                    &item.nft_address,
+                    &bundle.seller,
+                    &buyer,
+                    item.token_id,
+                    &env,
+                )?;
+            }
+
+            bundle.buyer = Some(buyer.clone());
+            bundle.platform_fee = total_platform_fee;
+            bundle.state = crate::types::TransactionState::Executed;
+            BundleTransactionStore::update(&env, &bundle)?;
+
+            Ok(ExecutionResult {
+                transaction_id: bundle_id,
+                success: true,
+                transferred_nft: true,
+                transferred_payment: true,
+                distributed_royalties,
+                collected_platform_fee: true,
+                timestamp: env.ledger().timestamp(),
+            })
         })
     }
 

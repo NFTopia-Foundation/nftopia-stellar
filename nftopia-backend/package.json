@@ -18,7 +18,8 @@
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
-    "db:seed": "ts-node -r tsconfig-paths/register src/seed.ts"
+    "db:seed": "ts-node -r tsconfig-paths/register src/seed.ts",
+    "eval:ai": "ts-node --transpile-only -r tsconfig-paths/register src/modules/ai-agent/evals/run-evals.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.120.0",

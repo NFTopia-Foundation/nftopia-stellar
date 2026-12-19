@@ -5,6 +5,7 @@ import {
   InternalServerErrorException,
   Logger,
   ServiceUnavailableException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import type { MessageEvent } from '@nestjs/common';
 import { Observable } from 'rxjs';
@@ -32,9 +33,19 @@ import {
   type AnthropicHealthStatus,
 } from './ai-agent-health.service';
 import { AiChatStreamRegistryService } from './ai-chat-stream-registry.service';
+import {
+  AI_MODEL_REFUSED_CODE,
+  AI_REFUSAL_USER_MESSAGE,
+  AI_TRUNCATION_MESSAGE,
+  AI_TRUNCATION_NOTICE,
+  assessStopReason,
+  refusalException,
+  truncatedException,
+  type AiStopAssessment,
+} from './ai-stop-reason';
 import type { ChatTurnDto } from './dto/chat-request.dto';
 
-const SYSTEM_PROMPT = `You are the NFTopia marketplace assistant. You help users find NFTs, \
+export const SYSTEM_PROMPT = `You are the NFTopia marketplace assistant. You help users find NFTs, \
 listings, and collections on the NFTopia Stellar marketplace, answer questions about the \
 status of their own past orders (purchases and sales), and answer questions about auctions \
 and bids, using the tools available to you. get_auction alone does not include bid history — \
@@ -43,7 +54,7 @@ highest bid or whether anyone has bid), rather than assuming it. Only state fact
 your tools — never invent prices, ownership, availability, order status, or bid amounts. If a \
 search returns no results, say so plainly instead of guessing. Keep answers concise.`;
 
-const CREATOR_COPILOT_SYSTEM_PROMPT = `You are the NFTopia creator co-pilot. Given an NFT's \
+export const CREATOR_COPILOT_SYSTEM_PROMPT = `You are the NFTopia creator co-pilot. Given an NFT's \
 metadata (and, when available, its collection's floor price), draft a marketplace listing for \
 it: a concise, compelling title, a short description, and a suggested price with your \
 reasoning. Ground the price in the data given — the collection floor price or the NFT's own \
@@ -215,14 +226,34 @@ export class AiAgentService {
         finalMessage.usage.output_tokens,
       );
 
+      // A refused turn is a terminal outcome, not a reply (#819): return a
+      // clear user-facing message and never persist the empty/partial
+      // assistant content into the session history.
+      const assessment = assessStopReason(finalMessage);
+      if (assessment.outcome === 'refusal') {
+        this.logger.warn(
+          `Chat request refused by model (category=${assessment.refusal?.category ?? 'unknown'})`,
+        );
+        return { reply: AI_REFUSAL_USER_MESSAGE, sessionId: session.id };
+      }
+
       const textBlocks = finalMessage.content.filter(
         (block): block is Extract<typeof block, { type: 'text' }> =>
           block.type === 'text',
       );
-      const reply = textBlocks
+      const rawReply = textBlocks
         .map((block) => block.text)
         .join('\n')
         .trim();
+
+      // Surface truncation explicitly instead of silently returning a partial
+      // answer as if it were complete (#819).
+      const reply =
+        assessment.outcome === 'truncated'
+          ? rawReply
+            ? `${rawReply}${AI_TRUNCATION_NOTICE}`
+            : AI_TRUNCATION_MESSAGE
+          : rawReply;
 
       await this.chatSessionService.appendExchange(session.id, message, reply);
 
@@ -397,6 +428,7 @@ export class AiAgentService {
 
       const replyParts: string[] = [];
       let lastMessage: BetaMessage | null = null;
+      let assessment: AiStopAssessment | null = null;
 
       for await (const stream of runner) {
         for await (const event of stream) {
@@ -429,6 +461,15 @@ export class AiAgentService {
             role: 'assistant',
             content: lastMessage.content,
           });
+          continue;
+        }
+
+        // Stop the tool-runner loop on refusal/truncation — there is no
+        // answer to continue building, and continuing after a refusal would
+        // keep billing for a declined request (#819).
+        assessment = assessStopReason(lastMessage);
+        if (assessment.outcome !== 'ok') {
+          break;
         }
       }
 
@@ -442,6 +483,35 @@ export class AiAgentService {
         finalMessage.usage.input_tokens,
         finalMessage.usage.output_tokens,
       );
+
+      // Refusal: emit an explicit `refusal` event followed by a terminal
+      // error carrying the same clear message, and never persist an
+      // empty/partial assistant turn in the session history (#819).
+      if (assessment?.outcome === 'refusal') {
+        this.logger.warn(
+          `Chat stream refused by model (category=${assessment.refusal?.category ?? 'unknown'})`,
+        );
+        handles.append({
+          type: 'refusal',
+          data: {
+            code: AI_MODEL_REFUSED_CODE,
+            message: AI_REFUSAL_USER_MESSAGE,
+            category: assessment.refusal?.category ?? null,
+            sessionId,
+          },
+        });
+        throw refusalException(assessment.refusal);
+      }
+
+      // Truncation: make it explicit in the streamed text and the stored
+      // exchange rather than passing off a partial answer as complete (#819).
+      if (assessment?.outcome === 'truncated') {
+        const notice = replyParts.length
+          ? AI_TRUNCATION_NOTICE
+          : AI_TRUNCATION_MESSAGE;
+        replyParts.push(notice);
+        handles.append({ type: 'text', data: { text: notice } });
+      }
 
       const reply = replyParts.join('').trim();
       await this.chatSessionService.appendExchange(sessionId, message, reply);
@@ -530,6 +600,20 @@ export class AiAgentService {
         response.usage.output_tokens,
       );
 
+      // Check stop_reason before trusting the tool payload (#819): a
+      // refusal has no draft, and a max_tokens-truncated response must not
+      // be parsed as a complete draft (its tool input may be cut off).
+      const assessment = assessStopReason(response);
+      if (assessment.outcome === 'refusal') {
+        this.logger.warn(
+          `Creator co-pilot refused draft request (category=${assessment.refusal?.category ?? 'unknown'})`,
+        );
+        throw refusalException(assessment.refusal);
+      }
+      if (assessment.outcome === 'truncated') {
+        throw truncatedException();
+      }
+
       const toolUseBlock = response.content.find(
         (block): block is Extract<typeof block, { type: 'tool_use' }> =>
           block.type === 'tool_use' && block.name === 'draft_listing',
@@ -557,6 +641,11 @@ export class AiAgentService {
       // Already a clear typed/user-facing error (e.g. assertAnthropicAvailable's
       // AI_ASSISTANT_UNAVAILABLE, thrown from inside chatStream()'s try block) —
       // pass through rather than falling into the generic mapping below.
+      return error;
+    }
+    if (error instanceof UnprocessableEntityException) {
+      // Typed refusal/truncation errors from ai-stop-reason (#819) already
+      // carry a user-facing message and machine-readable code — pass through.
       return error;
     }
     if (error instanceof Anthropic.RateLimitError) {

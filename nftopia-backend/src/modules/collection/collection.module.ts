@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { EventEmitterModule } from '@nestjs/event-emitter';
 import { User } from '../../users/user.entity';
 import { Nft } from '../nft/entities/nft.entity';
 import { CollectionService } from './collection.service';
@@ -15,6 +16,7 @@ import { CollectionLike } from './entities/collection-like.entity';
 
 @Module({
   imports: [
+    EventEmitterModule,
     TypeOrmModule.forFeature([
       Collection,
       CollectionStats,

@@ -5,6 +5,7 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { In, Repository, SelectQueryBuilder } from 'typeorm';
 import { User } from '../../users/user.entity';
 import { Nft } from '../nft/entities/nft.entity';
@@ -42,6 +43,7 @@ export class CollectionService {
     private readonly verificationRequestRepository: Repository<VerificationRequest>,
     @InjectRepository(CollectionLike)
     private readonly collectionLikeRepository: Repository<CollectionLike>,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   async findById(id: string): Promise<Collection> {
@@ -137,8 +139,32 @@ export class CollectionService {
       );
     }
 
+    // Capture the moderated fields before applying the update so an
+    // edit that doesn't touch name/description/images doesn't spend a
+    // moderation call (#821).
+    const before = {
+      name: collection.name,
+      description: collection.description ?? null,
+      imageUrl: collection.imageUrl,
+      bannerImageUrl: collection.bannerImageUrl ?? null,
+    };
+
     Object.assign(collection, updateDto);
-    return await this.collectionRepository.save(collection);
+    const saved = await this.collectionRepository.save(collection);
+
+    const moderatedFieldsChanged =
+      saved.name !== before.name ||
+      (saved.description ?? null) !== before.description ||
+      saved.imageUrl !== before.imageUrl ||
+      (saved.bannerImageUrl ?? null) !== before.bannerImageUrl;
+    if (moderatedFieldsChanged) {
+      this.eventEmitter.emit('collection.updated', {
+        collectionId: saved.id,
+        creatorId: saved.creatorId ?? null,
+      });
+    }
+
+    return saved;
   }
 
   async findConnection(
@@ -233,7 +259,17 @@ export class CollectionService {
       isVerified: false,
     });
 
-    return this.collectionRepository.save(collection);
+    const saved = await this.collectionRepository.save(collection);
+
+    // Off the critical path (#821): the listener enqueues an
+    // ai-moderation job; a slow/unavailable moderation agent never
+    // blocks collection creation.
+    this.eventEmitter.emit('collection.created', {
+      collectionId: saved.id,
+      creatorId: saved.creatorId ?? null,
+    });
+
+    return saved;
   }
 
   private createBaseQuery(
