@@ -176,6 +176,8 @@ Those modules are worth preserving as first-class documentation targets when the
 
 Internal review and tests are not a substitute for an independent audit. [`docs/security-audit-tracking.md`](docs/security-audit-tracking.md) tracks engaging a third-party Soroban-specialized auditor for `marketplace_settlement` and `nft_contract`, the remediation process for findings, and the hard gate: **no mainnet deployment until that audit is complete and every critical/high finding is remediated.**
 
+To report a vulnerability privately, please follow [`SECURITY.md`](SECURITY.md) rather than opening a public GitHub issue.
+
 ## 📌 Repository Notes
 
 - `nft_contract` is not yet as developed as the other packages and should be documented as scaffolded.

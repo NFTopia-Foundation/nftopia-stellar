@@ -49,8 +49,8 @@ describe('AuctionController', () => {
     mockService.findOne.mockResolvedValueOnce({ id: 'a1' });
     const a = await controller.get('a1');
     expect(a).toEqual({ id: 'a1' });
-    mockService.getBids.mockResolvedValueOnce([]);
-    const b = await controller.bids('a1');
-    expect(b).toEqual([]);
+    mockService.getBids.mockResolvedValueOnce({ items: [] });
+    const b = await controller.bids('a1', {});
+    expect(b).toEqual({ items: [] });
   });
 });
