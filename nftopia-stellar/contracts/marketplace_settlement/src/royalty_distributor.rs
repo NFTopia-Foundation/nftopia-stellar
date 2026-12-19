@@ -7,14 +7,20 @@ use crate::types::{
 };
 use crate::utils::asset_utils;
 use crate::utils::math_utils;
-use soroban_sdk::{contracttype, symbol_short, Address, Bytes, Env, Map, Symbol, Vec};
+use soroban_sdk::{contracttype, symbol_short, Address, Env, Map, Symbol, Vec};
 
 // Storage keys
 const ROYALTY_CONFIGS: Symbol = symbol_short!("roy_cfgs");
 pub(crate) const ADMIN_CONFIG_KEY: Symbol = symbol_short!("admin_cfg");
 
-// Type alias for royalty key
-type RoyaltyKey = Bytes;
+/// Key for one NFT's royalty config. Was a `Bytes` built by a stub
+/// `make_royalty_key` that ignored both its arguments and always returned
+/// an empty `Bytes::new(env)` — every NFT's royalty info collapsed onto
+/// the same storage entry, so registering a second NFT (or even a second
+/// token id on the same contract) silently overwrote the first (#802,
+/// caught by `execute_bundle`'s per-item royalty test). A real composite
+/// key fixes this.
+type RoyaltyKey = (Address, u64);
 
 /// Royalty information for an NFT
 #[contracttype]
@@ -488,8 +494,8 @@ impl RoyaltyDistributor {
     }
 
     /// Internal: Create storage key for royalty info
-    fn make_royalty_key(env: &Env, _nft_contract: &Address, _token_id: u64) -> RoyaltyKey {
-        Bytes::new(env)
+    fn make_royalty_key(_env: &Env, nft_contract: &Address, token_id: u64) -> RoyaltyKey {
+        (nft_contract.clone(), token_id)
     }
 
     /// Internal: Store royalty information
