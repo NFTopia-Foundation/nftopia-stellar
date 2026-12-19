@@ -25,7 +25,7 @@ export class Offer {
   nftTokenId: string;
 
   /** User who made the offer */
-  @Column({ nullable: true })
+  @Column({ type: 'uuid', nullable: true })
   bidderId?: string | null;
 
   @ManyToOne(() => User, { eager: true, nullable: true })
@@ -33,7 +33,7 @@ export class Offer {
   bidder?: User | null;
 
   /** Current owner of the NFT at the time of offer creation */
-  @Column({ nullable: true })
+  @Column({ type: 'uuid', nullable: true })
   ownerId?: string | null;
 
   @ManyToOne(() => User, { eager: true, nullable: true })
