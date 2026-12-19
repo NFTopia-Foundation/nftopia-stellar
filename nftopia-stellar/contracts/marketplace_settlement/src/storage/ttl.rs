@@ -15,13 +15,16 @@
 //!
 //! [`MAINNET_MAX_ENTRY_TTL_LEDGERS`] is the network's hard ceiling on any
 //! entry's lifetime (`maxEntryTTL`, ≈ 30 days at Pubnet's ~6s average ledger
-//! close time). Both the instance bucket (auctions, disputes, sales, trades,
-//! bundles and the blocklist all live in it — see `auction_store`,
-//! `dispute_store`, `transaction_store`, `blocklist_store`) and individual
-//! persistent entries (`allowlist_store`) are extended to that ceiling: an
-//! open auction or dispute must never expire out from under the parties
-//! waiting on it, and the rent cost of doing so is small next to the value
-//! an escrowed sale or an unresolved dispute represents.
+//! close time). Both the contract's instance storage bucket (now holding
+//! only small counters/config — `auction_store`, `dispute_store`,
+//! `transaction_store` and `blocklist_store` moved their per-entry data to
+//! per-key persistent storage in #801) and every individual persistent
+//! entry (auctions, disputes, sales, trades, bundles, blocklist records,
+//! `allowlist_store`'s allow/deny records, and each module's own secondary
+//! indexes) are extended to that ceiling: an open auction or dispute must
+//! never expire out from under the parties waiting on it, and the rent
+//! cost of doing so is small next to the value an escrowed sale or an
+//! unresolved dispute represents.
 //!
 //! Each threshold equals its own extend-to target rather than a smaller
 //! "renew only when close to expiring" value. With `threshold == extend_to`,
@@ -39,15 +42,20 @@ use soroban_sdk::Env;
 pub const MAINNET_MAX_ENTRY_TTL_LEDGERS: u32 = 518_400;
 
 /// Threshold and extend-to target for the contract's single instance
-/// storage bucket, which holds every `Map` in `auction_store`,
-/// `dispute_store`, `transaction_store` and `blocklist_store`. Call
-/// [`extend_instance_ttl`] from every state-changing entrypoint in those
-/// modules — one bump protects every `Map` in the bucket at once.
+/// storage bucket, which (since #801) holds only small counters/config:
+/// each module's own `next_*_id` counter, plus whatever `settlement_core`
+/// and the other top-level files keep there directly. Call
+/// [`extend_instance_ttl`] from every state-changing entrypoint that
+/// touches one of those counters — one bump protects the whole bucket at
+/// once.
 pub const INSTANCE_TTL_THRESHOLD_LEDGERS: u32 = MAINNET_MAX_ENTRY_TTL_LEDGERS;
 pub const INSTANCE_TTL_EXTEND_TO_LEDGERS: u32 = MAINNET_MAX_ENTRY_TTL_LEDGERS;
 
-/// Threshold and extend-to target for individual persistent entries
-/// (`allowlist_store`'s per-address allow/deny records). Pass these to
+/// Threshold and extend-to target for individual persistent entries —
+/// every auction/dispute/sale/trade/bundle/blocklist record and secondary
+/// index (`auction_store`, `dispute_store`, `transaction_store`,
+/// `blocklist_store`, since #801) plus `allowlist_store`'s per-address
+/// allow/deny records. Pass these to
 /// `env.storage().persistent().extend_ttl(key, threshold, extend_to)` on
 /// every read and write of one of those entries.
 pub const PERSISTENT_TTL_THRESHOLD_LEDGERS: u32 = MAINNET_MAX_ENTRY_TTL_LEDGERS;
@@ -55,10 +63,10 @@ pub const PERSISTENT_TTL_EXTEND_TO_LEDGERS: u32 = MAINNET_MAX_ENTRY_TTL_LEDGERS;
 
 /// Bump the whole contract instance's TTL to [`INSTANCE_TTL_EXTEND_TO_LEDGERS`].
 ///
-/// Call this from every state-changing entrypoint in `auction_store`,
-/// `dispute_store`, `transaction_store` and `blocklist_store` — they all
-/// share the single instance storage bucket, so one bump protects every
-/// `Map` in it.
+/// Call this from every state-changing entrypoint that touches a counter
+/// kept in instance storage (e.g. each module's own `next_*_id`) — they
+/// all share the single instance storage bucket, so one bump protects the
+/// whole bucket at once.
 pub fn extend_instance_ttl(env: &Env) {
     env.storage().instance().extend_ttl(
         INSTANCE_TTL_THRESHOLD_LEDGERS,
@@ -77,7 +85,7 @@ mod tests {
         Asset, AuctionTransaction, Dispute, RoyaltyDistribution, SaleTransaction, TransactionState,
     };
     use soroban_sdk::{
-        testutils::{storage::Instance as _, storage::Persistent as _, Address as _, Ledger as _},
+        testutils::{storage::Persistent as _, Address as _, Ledger as _},
         Address, Bytes, Env, Map, Vec,
     };
 
@@ -107,7 +115,7 @@ mod tests {
     }
 
     #[test]
-    fn auction_instance_entry_survives_past_default_ttl() {
+    fn auction_persistent_entry_survives_past_default_ttl() {
         let env = Env::default();
         let contract = env.register(MarketplaceSettlement, ());
         let seller = Address::generate(&env);
@@ -141,15 +149,16 @@ mod tests {
         env.as_contract(&contract, || {
             let auction = AuctionStore::get(&env, auction_id).unwrap();
             assert_eq!(auction.auction_id, auction_id);
+            let key = crate::storage::auction_store::DataKey::Auction(auction_id);
             assert!(
-                env.storage().instance().get_ttl() >= PAST_DEFAULT_MIN_ENTRY_TTL_LEDGERS,
-                "instance TTL should still cover the full policy window, not just the network minimum"
+                env.storage().persistent().get_ttl(&key) >= PAST_DEFAULT_MIN_ENTRY_TTL_LEDGERS,
+                "persistent TTL should still cover the full policy window, not just the network minimum"
             );
         });
     }
 
     #[test]
-    fn dispute_instance_entry_survives_past_default_ttl() {
+    fn dispute_persistent_entry_survives_past_default_ttl() {
         let env = Env::default();
         let contract = env.register(MarketplaceSettlement, ());
         let initiator = Address::generate(&env);
@@ -180,12 +189,13 @@ mod tests {
             let dispute = DisputeStore::get(&env, dispute_id).unwrap();
             assert_eq!(dispute.dispute_id, dispute_id);
             assert_eq!(dispute.resolved_at, 0);
-            assert!(env.storage().instance().get_ttl() >= PAST_DEFAULT_MIN_ENTRY_TTL_LEDGERS);
+            let key = crate::storage::dispute_store::DataKey::Dispute(dispute_id);
+            assert!(env.storage().persistent().get_ttl(&key) >= PAST_DEFAULT_MIN_ENTRY_TTL_LEDGERS);
         });
     }
 
     #[test]
-    fn escrowed_sale_instance_entry_survives_past_default_ttl() {
+    fn escrowed_sale_persistent_entry_survives_past_default_ttl() {
         let env = Env::default();
         let contract = env.register(MarketplaceSettlement, ());
         let account = Address::generate(&env);
@@ -216,7 +226,8 @@ mod tests {
             let sale = SaleTransactionStore::get(&env, transaction_id).unwrap();
             assert_eq!(sale.transaction_id, transaction_id);
             assert_eq!(sale.state, TransactionState::Funded);
-            assert!(env.storage().instance().get_ttl() >= PAST_DEFAULT_MIN_ENTRY_TTL_LEDGERS);
+            let key = crate::storage::transaction_store::DataKey::Sale(transaction_id);
+            assert!(env.storage().persistent().get_ttl(&key) >= PAST_DEFAULT_MIN_ENTRY_TTL_LEDGERS);
         });
     }
 
