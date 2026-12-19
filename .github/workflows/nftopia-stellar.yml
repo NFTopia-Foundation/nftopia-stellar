@@ -7,14 +7,21 @@ on:
   pull_request:
     paths:
       - 'nftopia-stellar/**'
+  schedule:
+    # Weekly, so a new RustSec advisory against dependencies is still
+    # caught even in a week nothing in nftopia-stellar/ changed (#804).
+    - cron: '0 6 * * 1'
 
 jobs:
   build-and-test:
+    # The weekly schedule exists only to re-run the dependency audit below
+    # against unchanged code; nothing else in this job needs to re-run then.
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: nftopia-stellar
-    
+
     steps:
       - uses: actions/checkout@v4
       
@@ -58,3 +65,23 @@ jobs:
       
       - name: Build WASM contracts
         run: cargo build --target wasm32-unknown-unknown --release
+
+  dependency-audit:
+    # Runs on every push/PR touching nftopia-stellar/ *and* on the weekly
+    # schedule above, so a new advisory against unchanged dependencies is
+    # still caught (#804). Accepted advisories are listed, with a reason,
+    # in nftopia-stellar/.cargo/audit.toml rather than here, so a local
+    # `cargo audit` run and this CI step never disagree about what's
+    # silenced.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: nftopia-stellar
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: rustsec/actions/cargo-audit-install@main
+
+      - name: Run cargo audit
+        run: cargo audit
