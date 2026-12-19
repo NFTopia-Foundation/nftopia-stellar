@@ -22,6 +22,29 @@ jobs:
   build-and-verify:
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: nftopia
+          POSTGRES_PASSWORD: nftopia
+          POSTGRES_DB: nftopia_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DB_HOST: localhost
+      DB_PORT: 5432
+      DB_USER: nftopia
+      DB_PASS: nftopia
+      DB_NAME: nftopia_ci
+      NODE_ENV: test
+
     defaults:
       run:
         working-directory: ./nftopia-backend
@@ -126,6 +149,28 @@ jobs:
             pnpm run test --if-present
           else
             npm run test --if-present
+          fi
+
+      # ----------------------------------
+      # Migrations apply cleanly to an empty database, and the result
+      # matches the entities exactly (#815) — catches drift between
+      # src/migrations/*.ts and the entities that synchronize:true masks
+      # in development.
+      # ----------------------------------
+      - name: Run migrations against an empty database
+        run: |
+          if [ "${{ steps.detect.outputs.manager }}" = "pnpm" ]; then
+            pnpm run migration:run
+          else
+            npm run migration:run
+          fi
+
+      - name: Check for schema drift between entities and migrations
+        run: |
+          if [ "${{ steps.detect.outputs.manager }}" = "pnpm" ]; then
+            pnpm run migration:check-drift
+          else
+            npm run migration:check-drift
           fi
 
       # ----------------------------------
