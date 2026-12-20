@@ -16,6 +16,7 @@ export enum EmailType {
   AUCTION_WON = 'auction_won',
   MODERATION_EXHAUSTED_ALERT = 'moderation_exhausted_alert',
   AI_PLATFORM_SPEND_ALERT = 'ai_platform_spend_alert',
+  INDEXER_LAG_ALERT = 'indexer_lag_alert',
 }
 
 export enum EmailStatus {
