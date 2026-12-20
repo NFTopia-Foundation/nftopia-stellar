@@ -62,6 +62,7 @@ describe('TransactionService', () => {
     recoverTransaction: jest.fn(),
     getTransactionStatus: jest.fn(),
     getTransactionEvents: jest.fn(),
+    getTransactionData: jest.fn(),
   };
 
   const usersService = {
@@ -543,31 +544,119 @@ describe('TransactionService', () => {
     expect(result.contractTxId).toBe('808');
   });
 
-  it('executes batch transactions', async () => {
-    txContract.batchExecuteTransactions.mockResolvedValue({ success: true });
-    const txA = createMockTransaction({
-      id: 10,
-      contractTxId: '1001',
-      buyerId: 'buyer-1',
-      sellerId: 'seller-1',
-      state: TransactionState.PENDING,
-    });
-    const txB = createMockTransaction({
-      id: 11,
-      contractTxId: '1002',
-      buyerId: 'buyer-1',
-      sellerId: 'seller-2',
-      state: TransactionState.PENDING,
-    });
-    transactionRepo.find.mockResolvedValue([txA, txB]);
-    transactionRepo.save.mockResolvedValue(txA);
+  describe('batchExecute (#813)', () => {
+    const makeBatch = () => {
+      const txA = createMockTransaction({
+        id: 10,
+        contractTxId: '1001',
+        buyerId: 'buyer-1',
+        sellerId: 'seller-1',
+        state: TransactionState.PENDING,
+      });
+      const txB = createMockTransaction({
+        id: 11,
+        contractTxId: '1002',
+        buyerId: 'buyer-1',
+        sellerId: 'seller-2',
+        state: TransactionState.PENDING,
+      });
+      transactionRepo.find.mockResolvedValue([txA, txB]);
+      transactionRepo.save.mockImplementation((tx: Transaction) =>
+        Promise.resolve(tx),
+      );
+      return { txA, txB };
+    };
 
-    const result = await service.batchExecute('buyer-1', {
-      ids: [10, 11],
-      maxGas: 1000,
+    it('marks every transaction COMPLETED when the whole batch succeeds', async () => {
+      makeBatch();
+      txContract.batchExecuteTransactions.mockResolvedValue({
+        total_transactions: 2,
+        succeeded: 2,
+        failed: 0,
+        result_ids: [1001, 1002],
+      });
+
+      const result = await service.batchExecute('buyer-1', {
+        ids: [10, 11],
+        maxGas: 1000,
+      });
+
+      expect(result).toEqual([
+        { id: 10, state: TransactionState.COMPLETED },
+        { id: 11, state: TransactionState.COMPLETED },
+      ]);
     });
 
-    expect(result).toEqual({ success: true });
+    it('marks only the failed item FAILED for mixed success/failure (non-retryable)', async () => {
+      makeBatch();
+      txContract.batchExecuteTransactions.mockResolvedValue({
+        total_transactions: 2,
+        succeeded: 1,
+        failed: 1,
+        result_ids: [1001],
+      });
+      txContract.getTransactionStatus.mockResolvedValue('failed');
+
+      const result = await service.batchExecute('buyer-1', {
+        ids: [10, 11],
+        maxGas: 1000,
+      });
+
+      expect(result[0]).toEqual({ id: 10, state: TransactionState.COMPLETED });
+      expect(result[1]?.id).toBe(11);
+      expect(result[1]?.state).toBe(TransactionState.FAILED);
+      expect(result[1]?.errorReason).toEqual(
+        expect.stringContaining('batch execution'),
+      );
+      expect(txContract.getTransactionData).not.toHaveBeenCalled();
+      expect(retryQueueService.enqueueRetry).not.toHaveBeenCalled();
+    });
+
+    it('enqueues a retryable failure to the retry queue as PENDING_RETRY', async () => {
+      makeBatch();
+      txContract.batchExecuteTransactions.mockResolvedValue({
+        result_ids: [1001],
+      });
+      txContract.getTransactionStatus.mockResolvedValue('network timeout');
+      txContract.getTransactionData.mockResolvedValue({
+        xdr: 'mock-xdr',
+        data: {},
+      });
+      retryQueueService.enqueueRetry.mockResolvedValue({
+        retryId: 'retry-1',
+      });
+
+      const result = await service.batchExecute('buyer-1', {
+        ids: [10, 11],
+        maxGas: 1000,
+      });
+
+      const failedItem = result.find((r) => r.id === 11);
+      expect(failedItem?.state).toBe(TransactionState.PENDING_RETRY);
+      expect(retryQueueService.enqueueRetry).toHaveBeenCalledWith(
+        11,
+        '1002',
+        'mock-xdr',
+        undefined,
+        expect.stringContaining('network timeout'),
+        expect.objectContaining({ batch: true, callerId: 'buyer-1' }),
+      );
+    });
+
+    it('leaves local transaction states unchanged when the whole batch call throws', async () => {
+      const { txA, txB } = makeBatch();
+      txContract.batchExecuteTransactions.mockRejectedValue(
+        new Error('Soroban RPC unavailable'),
+      );
+
+      await expect(
+        service.batchExecute('buyer-1', { ids: [10, 11], maxGas: 1000 }),
+      ).rejects.toThrow();
+
+      expect(transactionRepo.save).not.toHaveBeenCalled();
+      expect(txA.state).toBe(TransactionState.PENDING);
+      expect(txB.state).toBe(TransactionState.PENDING);
+    });
   });
 
   it('returns cached user history when present', async () => {

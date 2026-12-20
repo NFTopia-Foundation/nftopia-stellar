@@ -57,11 +57,11 @@ export class Listing {
    * Cleared on settlement success/failure, or by the stale-reservation sweeper
    * in `expireListings()` for reservations whose owner crashed mid-flight.
    */
-  @Column({ nullable: true })
+  @Column({ type: 'timestamp', nullable: true })
   reservedAt?: Date | null;
 
   /** Buyer that currently holds the reservation. Diagnostic/audit only. */
-  @Column({ nullable: true })
+  @Column({ type: 'varchar', nullable: true })
   reservedBy?: string | null;
 
   @CreateDateColumn()

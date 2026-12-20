@@ -46,6 +46,8 @@ import {
   getMongoConfig,
   mongoEnvironmentFromProcessEnv,
 } from './config/mongo.config';
+import { getDatabaseSyncConfig } from './config/database.config';
+import { join } from 'path';
 // import { CorsConfig } from './config/cors.config';
 
 @Module({
@@ -123,7 +125,12 @@ import {
               password: config.get<string>('DB_PASS') || process.env.DB_PASS,
               database: config.get<string>('DB_NAME') || process.env.DB_NAME,
               autoLoadEntities: true,
-              synchronize: true,
+              ...getDatabaseSyncConfig({
+                nodeEnv: config.get('NODE_ENV') || process.env.NODE_ENV,
+                dbSynchronize:
+                  config.get('DB_SYNCHRONIZE') || process.env.DB_SYNCHRONIZE,
+              }),
+              migrations: [join(__dirname, 'migrations', '*.{ts,js}')],
               logging: config.get('NODE_ENV') === 'development',
               extra: {
                 max: parseInt(

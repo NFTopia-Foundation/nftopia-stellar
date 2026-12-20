@@ -84,11 +84,27 @@ describe('AiAgentService', () => {
     );
   });
 
-  const mockToolRunner = (finalMessage: unknown) => {
+  // The real tool runner is an async-iterable yielding one message per
+  // tool-calling-loop iteration (#816) — chat() drives it with
+  // `for await`, so the mock must be iterable too, not just a resolved
+  // promise.
+  const mockToolRunner = (...messages: unknown[]) => {
     const client = (service as unknown as { client: unknown }).client as {
       beta: { messages: { toolRunner: jest.Mock } };
     };
-    client.beta.messages.toolRunner = jest.fn().mockResolvedValue(finalMessage);
+    client.beta.messages.toolRunner = jest.fn().mockReturnValue({
+      [Symbol.asyncIterator]: () => {
+        let i = 0;
+        return {
+          next: () =>
+            Promise.resolve(
+              i < messages.length
+                ? { value: messages[i++], done: false }
+                : { value: undefined, done: true },
+            ),
+        };
+      },
+    });
     return client.beta.messages.toolRunner;
   };
 
@@ -202,6 +218,52 @@ describe('AiAgentService', () => {
         'claude-opus-5',
         1234,
         567,
+        'chat',
+        0,
+        0,
+      );
+    });
+
+    it('sums usage (including cache tokens) across every tool-runner iteration, not just the final one (#816)', async () => {
+      mockToolRunner(
+        makeFinalMessage({
+          model: 'claude-opus-5',
+          stop_reason: 'tool_use',
+          content: [
+            { type: 'tool_use', id: 't1', name: 'search_nfts', input: {} },
+          ],
+          usage: {
+            input_tokens: 1000,
+            output_tokens: 50,
+            cache_creation_input_tokens: 200,
+            cache_read_input_tokens: 10,
+          },
+        }),
+        makeFinalMessage({
+          model: 'claude-opus-5',
+          usage: {
+            input_tokens: 1200,
+            output_tokens: 80,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 300,
+          },
+        }),
+      );
+
+      await service.chat(
+        'user-1',
+        'marketplace-assistant',
+        'Find me a rare NFT',
+      );
+
+      expect(aiUsageService.recordUsage).toHaveBeenCalledWith(
+        'user-1',
+        'claude-opus-5',
+        2200,
+        130,
+        'chat',
+        200,
+        310,
       );
     });
 
@@ -355,9 +417,11 @@ describe('AiAgentService', () => {
       const client = (service as unknown as { client: unknown }).client as {
         beta: { messages: { toolRunner: jest.Mock } };
       };
-      client.beta.messages.toolRunner = jest
-        .fn()
-        .mockRejectedValue(new Error('boom'));
+      client.beta.messages.toolRunner = jest.fn().mockReturnValue({
+        [Symbol.asyncIterator]: () => ({
+          next: () => Promise.reject(new Error('boom')),
+        }),
+      });
 
       await expect(
         service.chat('user-1', 'marketplace-assistant', 'hi'),
@@ -576,6 +640,9 @@ describe('AiAgentService', () => {
         'claude-opus-5',
         500,
         150,
+        'chat',
+        0,
+        0,
       );
     });
 
