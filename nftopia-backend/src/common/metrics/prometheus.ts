@@ -167,6 +167,12 @@ const contractIndexerRunsTotal = new Counter({
   registers: [registry],
 });
 
+const sorobanRpcCircuitState = new Gauge({
+  name: 'soroban_rpc_circuit_state',
+  help: 'Soroban RPC circuit breaker state: 0=closed, 1=half_open, 2=open (#812)',
+  registers: [registry],
+});
+
 @Injectable()
 export class PrometheusService {
   private readonly logger = new Logger(PrometheusService.name);
@@ -419,6 +425,15 @@ export class PrometheusService {
       this.logger.warn(
         `Failed to increment contract_indexer_runs_total: ${error}`,
       );
+    }
+  }
+
+  setSorobanCircuitState(state: 'closed' | 'half_open' | 'open'): void {
+    try {
+      const value = { closed: 0, half_open: 1, open: 2 }[state];
+      sorobanRpcCircuitState.set(value);
+    } catch (error) {
+      this.logger.warn(`Failed to set soroban_rpc_circuit_state: ${error}`);
     }
   }
 
