@@ -334,6 +334,63 @@ describe('AiAgentService.chatStream', () => {
         'claude-opus-5',
         42,
         7,
+        'chat',
+        0,
+        0,
+      );
+    });
+
+    it('sums usage (including cache tokens) across every tool-runner iteration, not just the final one (#816)', async () => {
+      const runner = makeFakeStreamingRunner([
+        {
+          events: [toolUseStart('tool-1', 'search_nfts')],
+          finalMessage: {
+            model: 'claude-opus-5',
+            stop_reason: 'tool_use',
+            content: [
+              {
+                type: 'tool_use',
+                id: 'tool-1',
+                name: 'search_nfts',
+                input: {},
+              },
+            ],
+            usage: {
+              input_tokens: 1000,
+              output_tokens: 50,
+              cache_creation_input_tokens: 200,
+              cache_read_input_tokens: 10,
+            },
+          },
+        },
+        {
+          events: [textDelta('ok')],
+          finalMessage: {
+            model: 'claude-opus-5',
+            stop_reason: 'end_turn',
+            usage: {
+              input_tokens: 1200,
+              output_tokens: 80,
+              cache_creation_input_tokens: 0,
+              cache_read_input_tokens: 300,
+            },
+          },
+        },
+      ]);
+      mockToolRunner(runner);
+
+      await collect(
+        service.chatStream('user-7', 'marketplace-assistant', 'hi'),
+      );
+
+      expect(aiUsageService.recordUsage).toHaveBeenCalledWith(
+        'user-7',
+        'claude-opus-5',
+        2200,
+        130,
+        'chat',
+        200,
+        310,
       );
     });
   });
@@ -472,13 +529,16 @@ describe('AiAgentService.chatStream', () => {
         sessionId: 'session-1',
       });
 
-      // Usage is recorded from the final (post-resume) message, not the
-      // paused intermediate one.
+      // Usage is summed across the paused iteration and the post-resume
+      // one (#816) — each is a separately billed request.
       expect(aiUsageService.recordUsage).toHaveBeenCalledWith(
         'user-1',
         'claude-opus-5',
-        50,
-        30,
+        550,
+        130,
+        'chat',
+        0,
+        0,
       );
     });
 
@@ -489,6 +549,7 @@ describe('AiAgentService.chatStream', () => {
           finalMessage: {
             stop_reason: 'pause_turn',
             content: [{ type: 'text', text: 'One. ' }],
+            usage: { input_tokens: 10, output_tokens: 5 },
           },
         },
         {
@@ -496,6 +557,7 @@ describe('AiAgentService.chatStream', () => {
           finalMessage: {
             stop_reason: 'pause_turn',
             content: [{ type: 'text', text: 'One. Two. ' }],
+            usage: { input_tokens: 10, output_tokens: 5 },
           },
         },
         {

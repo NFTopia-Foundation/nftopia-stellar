@@ -199,6 +199,29 @@ Accepted advisories live in [`.cargo/audit.toml`](.cargo/audit.toml) under `[adv
 3. If no such upgrade exists yet, add the advisory id to `.cargo/audit.toml`'s `ignore` list with a comment explaining what pulls it in, why it isn't reachable from/exploitable in this workspace's own code, and that it's accepted until a fix ships.
 4. Re-run `cargo audit` after any `soroban-sdk` (or other affected dependency) upgrade and drop any ignored id it no longer reports — don't let a fixed advisory stay silently ignored.
 
+### Code coverage reporting (#805)
+
+CI's `coverage` job (`.github/workflows/nftopia-stellar.yml`) runs [`cargo-llvm-cov`](https://github.com/taiki-e/cargo-llvm-cov) across the workspace on every push/PR touching `nftopia-stellar/`. It:
+
+- Produces an lcov report (`lcov.info`) and an HTML report (`target/llvm-cov/html`), both uploaded as the `coverage-report` workflow artifact.
+- Posts a per-contract line/branch coverage summary (one table per contract crate, via `cargo llvm-cov -p <crate>`) to the job summary, so reviewers can see coverage without downloading the artifact.
+- Excludes each contract's dedicated test-module files (`test.rs`, `test_access_control.rs`, `test_state_machine.rs`) from the totals via `--ignore-filename-regex`.
+
+Run it locally the same way CI does:
+
+```bash
+cd nftopia-stellar
+rustup component add llvm-tools-preview   # once per toolchain
+cargo install cargo-llvm-cov --locked     # once per machine
+cargo llvm-cov --workspace --html --ignore-filename-regex '/(test|test_access_control|test_state_machine)\.rs$'
+```
+
+**Current status: baseline only, not a merge gate.** The job does not pass `--fail-under-lines`/`--fail-under-regions`, so a coverage drop will not fail CI yet. This is intentional while the baseline stabilizes across all four contracts.
+
+**Known limitation:** inline `#[cfg(test)] mod tests` blocks that live in the same file as production code (e.g. `nft_contract/src/lib.rs`, `marketplace_settlement/src/utils/math_utils.rs`) cannot be excluded by `--ignore-filename-regex`, since that flag matches whole files, not modules within them. Only the dedicated, file-level test modules listed above are excluded. `cargo-llvm-cov` supports excluding inline modules via `#[cfg_attr(coverage_nightly, coverage(off))]` on nightly — adopting that (and the matching `cfg(coverage, coverage_nightly)` lint allowlist in each contract's `Cargo.toml`) is tracked as a follow-up rather than done here, since it requires a nightly-only attribute in otherwise-stable contract code.
+
+**Plan for enforcing a minimum threshold:** once the per-contract baseline numbers from a few CI runs are known, add `--fail-under-lines <N>` (and optionally `--fail-under-regions <N>`) to the workspace-wide `cargo llvm-cov` invocation in the `coverage` job, set a few points below the then-current total so normal refactors don't trip it, and ratchet it up over time as coverage improves. Track that follow-up as its own issue rather than silently flipping it on here.
+
 ## 📌 Repository Notes
 
 - `nft_contract` is not yet as developed as the other packages and should be documented as scaffolded.

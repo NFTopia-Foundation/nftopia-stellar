@@ -31,7 +31,7 @@ export class Bid {
   @JoinColumn({ name: 'auctionId' })
   auction: Auction;
 
-  @Column({ nullable: true })
+  @Column({ type: 'uuid', nullable: true })
   bidderId?: string | null;
 
   @ManyToOne(() => User, { eager: true, nullable: true })

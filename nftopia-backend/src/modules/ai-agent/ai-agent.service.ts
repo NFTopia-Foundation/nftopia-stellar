@@ -45,6 +45,35 @@ import {
 } from './ai-stop-reason';
 import type { ChatTurnDto } from './dto/chat-request.dto';
 
+/**
+ * Running token total across every tool-runner iteration of one chat
+ * exchange (#816) — each iteration is a separate billed request, so
+ * recording only the final iteration's usage undercounts any exchange that
+ * makes more than one tool call.
+ */
+interface AggregatedUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheCreationInputTokens: number;
+  cacheReadInputTokens: number;
+}
+
+function createEmptyUsage(): AggregatedUsage {
+  return {
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheCreationInputTokens: 0,
+    cacheReadInputTokens: 0,
+  };
+}
+
+function addUsage(total: AggregatedUsage, usage: BetaMessage['usage']): void {
+  total.inputTokens += usage.input_tokens;
+  total.outputTokens += usage.output_tokens;
+  total.cacheCreationInputTokens += usage.cache_creation_input_tokens ?? 0;
+  total.cacheReadInputTokens += usage.cache_read_input_tokens ?? 0;
+}
+
 export const SYSTEM_PROMPT = `You are the NFTopia marketplace assistant. You help users find NFTs, \
 listings, and collections on the NFTopia Stellar marketplace, answer questions about the \
 status of their own past orders (purchases and sales), and answer questions about auctions \
@@ -205,7 +234,7 @@ export class AiAgentService {
     ];
 
     try {
-      const finalMessage = await this.client.beta.messages.toolRunner({
+      const runner = this.client.beta.messages.toolRunner({
         model: 'claude-opus-5',
         max_tokens: 16000,
         thinking: { type: 'adaptive' },
@@ -215,15 +244,31 @@ export class AiAgentService {
         messages,
       });
 
+      // Iterate every turn of the tool-calling loop instead of just
+      // awaiting the runner (#816) so usage reflects all of them, not only
+      // the final one.
+      let finalMessage: BetaMessage | undefined;
+      const usage = createEmptyUsage();
+      for await (const message of runner) {
+        finalMessage = message;
+        addUsage(usage, message.usage);
+      }
+      if (!finalMessage) {
+        throw new InternalServerErrorException(
+          'Tool runner produced no messages',
+        );
+      }
+
       // Fire-and-forget: recordUsage never throws, and the reply must not
-      // wait on the write. finalMessage.usage reflects the final turn of
-      // the tool-calling loop (the Anthropic SDK does not expose a
-      // pre-summed cross-iteration total on the tool runner's result).
+      // wait on the write.
       void this.aiUsageService.recordUsage(
         userId,
         finalMessage.model,
-        finalMessage.usage.input_tokens,
-        finalMessage.usage.output_tokens,
+        usage.inputTokens,
+        usage.outputTokens,
+        'chat',
+        usage.cacheCreationInputTokens,
+        usage.cacheReadInputTokens,
       );
 
       // A refused turn is a terminal outcome, not a reply (#819): return a
@@ -429,6 +474,7 @@ export class AiAgentService {
       const replyParts: string[] = [];
       let lastMessage: BetaMessage | null = null;
       let assessment: AiStopAssessment | null = null;
+      const usage = createEmptyUsage();
 
       for await (const stream of runner) {
         for await (const event of stream) {
@@ -456,6 +502,7 @@ export class AiAgentService {
         }
 
         lastMessage = await stream.finalMessage();
+        addUsage(usage, lastMessage.usage);
         if (lastMessage.stop_reason === 'pause_turn') {
           runner.pushMessages({
             role: 'assistant',
@@ -474,14 +521,25 @@ export class AiAgentService {
       }
 
       const finalMessage = lastMessage ?? (await runner.done());
+      if (!lastMessage) {
+        // The for-await loop above never ran (no stream iterations
+        // observed), so usage is still at zero — fall back to the one
+        // message we do have instead of under-reporting it entirely.
+        addUsage(usage, finalMessage.usage);
+      }
 
       // Fire-and-forget, same contract as chat(): never blocks the
-      // stream and never throws (see AiUsageService.recordUsage).
+      // stream and never throws (see AiUsageService.recordUsage). usage is
+      // summed across every tool-runner iteration (#816), not just this
+      // final one.
       void this.aiUsageService.recordUsage(
         userId,
         finalMessage.model,
-        finalMessage.usage.input_tokens,
-        finalMessage.usage.output_tokens,
+        usage.inputTokens,
+        usage.outputTokens,
+        'chat',
+        usage.cacheCreationInputTokens,
+        usage.cacheReadInputTokens,
       );
 
       // Refusal: emit an explicit `refusal` event followed by a terminal

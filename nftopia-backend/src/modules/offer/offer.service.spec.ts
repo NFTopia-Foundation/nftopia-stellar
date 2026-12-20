@@ -111,6 +111,7 @@ describe('OfferService', () => {
       if (key === 'ENABLE_ONCHAIN_SETTLEMENT') return false;
       return undefined;
     });
+    mockOfferRepo.find.mockResolvedValue([]);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -309,6 +310,44 @@ describe('OfferService', () => {
         BadRequestException,
       );
     });
+
+    it('should un-reverse the real owner/bidder on-chain when accepting a counter-offer', async () => {
+      // On a counter-offer, bidderId/ownerId are reversed: bidderId is the
+      // original owner (who proposed it), ownerId is the original bidder
+      // (who can accept/decline it).
+      const counterOffer = makeOffer({
+        id: 'counter-uuid-1',
+        bidderId: OWNER_ID,
+        ownerId: BIDDER_ID,
+        parentOfferId: 'offer-uuid-1',
+      });
+      mockOfferRepo.findOne.mockResolvedValueOnce(counterOffer);
+      mockOfferRepo.save.mockResolvedValueOnce({
+        ...counterOffer,
+        status: OfferStatus.ACCEPTED,
+      });
+      mockOfferRepo.createQueryBuilder.mockReturnValue(createQbMock([]));
+      mockConfigService.get.mockImplementation((key: string) => {
+        if (key === 'ENABLE_ONCHAIN_SETTLEMENT') return true;
+        return undefined;
+      });
+      mockSettlementClient.acceptOffer.mockResolvedValueOnce('mock-xdr');
+
+      // BIDDER_ID is counterOffer.ownerId — the original bidder accepting.
+      const result = await service.accept('counter-uuid-1', BIDDER_ID);
+
+      expect(result.offer.status).toBe(OfferStatus.ACCEPTED);
+      expect(mockSettlementClient.acceptOffer).toHaveBeenCalledWith(
+        expect.objectContaining({ owner: OWNER_ID, bidder: BIDDER_ID }),
+      );
+      expect(mockNotificationsService.notifyUser).toHaveBeenCalledWith(
+        OWNER_ID,
+        'offer.counter_accepted',
+        expect.any(String),
+        expect.any(String),
+        expect.any(Object),
+      );
+    });
   });
 
   // ── cancel ────────────────────────────────────────────────────────────────
@@ -345,6 +384,151 @@ describe('OfferService', () => {
     });
   });
 
+  // ── counter ───────────────────────────────────────────────────────────────
+
+  describe('counter', () => {
+    const counterDto = {
+      amount: 80,
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+    };
+
+    it('should let the owner counter a pending offer', async () => {
+      const original = makeOffer();
+      mockOfferRepo.findOne.mockResolvedValueOnce(original);
+      mockOfferRepo.save.mockResolvedValueOnce({
+        ...original,
+        status: OfferStatus.COUNTERED,
+      });
+      const savedCounter = makeOffer({
+        id: 'counter-uuid-1',
+        bidderId: OWNER_ID,
+        ownerId: BIDDER_ID,
+        amount: 80,
+        parentOfferId: 'offer-uuid-1',
+      });
+      mockOfferRepo.save.mockResolvedValueOnce(savedCounter);
+
+      const result = await service.counter(
+        'offer-uuid-1',
+        OWNER_ID,
+        counterDto,
+      );
+
+      expect(result).toEqual(savedCounter);
+      expect(mockOfferRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          bidderId: OWNER_ID,
+          ownerId: BIDDER_ID,
+          amount: 80,
+          status: OfferStatus.PENDING,
+          parentOfferId: 'offer-uuid-1',
+        }),
+      );
+      expect(mockNotificationsService.notifyUser).toHaveBeenCalledWith(
+        BIDDER_ID,
+        'offer.countered',
+        expect.any(String),
+        expect.any(String),
+        expect.any(Object),
+      );
+    });
+
+    it('should throw ForbiddenException when caller is not the NFT owner', async () => {
+      const original = makeOffer();
+      mockOfferRepo.findOne.mockResolvedValueOnce(original);
+
+      await expect(
+        service.counter('offer-uuid-1', 'stranger-uuid', counterDto),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('should reject countering a non-pending offer', async () => {
+      const accepted = makeOffer({ status: OfferStatus.ACCEPTED });
+      mockOfferRepo.findOne.mockResolvedValueOnce(accepted);
+
+      await expect(
+        service.counter('offer-uuid-1', OWNER_ID, counterDto),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('should mark an expired offer EXPIRED and reject countering it', async () => {
+      const expired = makeOffer({ expiresAt: new Date(Date.now() - 1000) });
+      mockOfferRepo.findOne.mockResolvedValueOnce(expired);
+      mockOfferRepo.save.mockResolvedValueOnce({
+        ...expired,
+        status: OfferStatus.EXPIRED,
+      });
+
+      await expect(
+        service.counter('offer-uuid-1', OWNER_ID, counterDto),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('should reject a counter expiration date in the past', async () => {
+      const original = makeOffer();
+      mockOfferRepo.findOne.mockResolvedValueOnce(original);
+
+      await expect(
+        service.counter('offer-uuid-1', OWNER_ID, {
+          ...counterDto,
+          expiresAt: new Date(Date.now() - 1000).toISOString(),
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  // ── decline ───────────────────────────────────────────────────────────────
+
+  describe('decline', () => {
+    it('should let the NFT owner decline a pending offer', async () => {
+      const offer = makeOffer();
+      mockOfferRepo.findOne.mockResolvedValueOnce(offer);
+      mockOfferRepo.save.mockResolvedValueOnce({
+        ...offer,
+        status: OfferStatus.REJECTED,
+      });
+
+      const result = await service.decline('offer-uuid-1', OWNER_ID);
+      expect(result.status).toBe(OfferStatus.REJECTED);
+    });
+
+    it('should let the original bidder decline a counter-offer', async () => {
+      // Roles reversed on a counter-offer: ownerId is the original bidder.
+      const counterOffer = makeOffer({
+        id: 'counter-uuid-1',
+        bidderId: OWNER_ID,
+        ownerId: BIDDER_ID,
+        parentOfferId: 'offer-uuid-1',
+      });
+      mockOfferRepo.findOne.mockResolvedValueOnce(counterOffer);
+      mockOfferRepo.save.mockResolvedValueOnce({
+        ...counterOffer,
+        status: OfferStatus.REJECTED,
+      });
+
+      const result = await service.decline('counter-uuid-1', BIDDER_ID);
+      expect(result.status).toBe(OfferStatus.REJECTED);
+    });
+
+    it('should throw ForbiddenException when caller is not the NFT owner', async () => {
+      const offer = makeOffer();
+      mockOfferRepo.findOne.mockResolvedValueOnce(offer);
+
+      await expect(
+        service.decline('offer-uuid-1', 'stranger-uuid'),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('should reject declining a non-pending offer', async () => {
+      const accepted = makeOffer({ status: OfferStatus.ACCEPTED });
+      mockOfferRepo.findOne.mockResolvedValueOnce(accepted);
+
+      await expect(service.decline('offer-uuid-1', OWNER_ID)).rejects.toThrow(
+        BadRequestException,
+      );
+    });
+  });
+
   // ── findOne ───────────────────────────────────────────────────────────────
 
   describe('findOne', () => {
@@ -362,6 +546,35 @@ describe('OfferService', () => {
       await expect(service.findOne('non-existent')).rejects.toThrow(
         NotFoundException,
       );
+    });
+
+    it('should include the parent offer when this offer is a counter-offer', async () => {
+      const parent = makeOffer();
+      const counterOffer = makeOffer({
+        id: 'counter-uuid-1',
+        parentOfferId: 'offer-uuid-1',
+      });
+      mockOfferRepo.findOne
+        .mockResolvedValueOnce(counterOffer)
+        .mockResolvedValueOnce(parent);
+
+      const result = await service.findOne('counter-uuid-1');
+      expect(result.parentOffer).toEqual(parent);
+      expect(result.counterOffers).toBeUndefined();
+    });
+
+    it('should include counter-offers made from this offer', async () => {
+      const original = makeOffer();
+      const counterOffer = makeOffer({
+        id: 'counter-uuid-1',
+        parentOfferId: 'offer-uuid-1',
+      });
+      mockOfferRepo.findOne.mockResolvedValueOnce(original);
+      mockOfferRepo.find.mockResolvedValueOnce([counterOffer]);
+
+      const result = await service.findOne('offer-uuid-1');
+      expect(result.counterOffers).toEqual([counterOffer]);
+      expect(result.parentOffer).toBeUndefined();
     });
   });
 });
