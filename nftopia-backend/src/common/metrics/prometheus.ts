@@ -139,6 +139,34 @@ const authLoginLockoutStoreErrorsTotal = new Counter({
   registers: [registry],
 });
 
+const contractIndexerLatestLedger = new Gauge({
+  name: 'contract_indexer_latest_ledger',
+  help: 'Latest ledger observed by an indexer pipeline on its last run',
+  labelNames: ['pipeline'], // 'contract_event' | 'horizon_ingest'
+  registers: [registry],
+});
+
+const contractIndexerCursorLedger = new Gauge({
+  name: 'contract_indexer_cursor_ledger',
+  help: 'Last ledger an indexer pipeline has fully processed',
+  labelNames: ['pipeline'],
+  registers: [registry],
+});
+
+const contractIndexerLagLedgers = new Gauge({
+  name: 'contract_indexer_lag_ledgers',
+  help: 'Ledgers between the latest observed ledger and the indexer cursor (#811)',
+  labelNames: ['pipeline'],
+  registers: [registry],
+});
+
+const contractIndexerRunsTotal = new Counter({
+  name: 'contract_indexer_runs_total',
+  help: 'Total indexer pipeline runs, by outcome',
+  labelNames: ['pipeline', 'outcome'], // 'success' | 'fetch_error' | 'process_error'
+  registers: [registry],
+});
+
 @Injectable()
 export class PrometheusService {
   private readonly logger = new Logger(PrometheusService.name);
@@ -360,6 +388,36 @@ export class PrometheusService {
     } catch (error) {
       this.logger.warn(
         `Failed to increment auth_login_lockout_store_errors_total: ${error}`,
+      );
+    }
+  }
+
+  setIndexerLedgers(
+    pipeline: string,
+    latestLedger: number,
+    cursorLedger: number,
+  ): void {
+    try {
+      contractIndexerLatestLedger.set({ pipeline }, latestLedger);
+      contractIndexerCursorLedger.set({ pipeline }, cursorLedger);
+      contractIndexerLagLedgers.set(
+        { pipeline },
+        Math.max(0, latestLedger - cursorLedger),
+      );
+    } catch (error) {
+      this.logger.warn(`Failed to set contract indexer lag metrics: ${error}`);
+    }
+  }
+
+  incrementIndexerRun(
+    pipeline: string,
+    outcome: 'success' | 'fetch_error' | 'process_error',
+  ): void {
+    try {
+      contractIndexerRunsTotal.inc({ pipeline, outcome });
+    } catch (error) {
+      this.logger.warn(
+        `Failed to increment contract_indexer_runs_total: ${error}`,
       );
     }
   }
