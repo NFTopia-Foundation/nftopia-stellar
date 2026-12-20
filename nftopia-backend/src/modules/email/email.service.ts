@@ -193,12 +193,17 @@ export class EmailService {
     rows: Array<{ toolSet: string; estimatedCostUsd: number }>,
   ): Promise<void> {
     if (!to) return;
-    const { html, text } = this.templateService.render('ai-platform-spend-alert', {
-      window,
-      threshold: threshold.toFixed(2),
-      spend: spend.toFixed(2),
-      breakdown: rows.map((row) => `${row.toolSet}: $${row.estimatedCostUsd.toFixed(2)}`).join(', '),
-    });
+    const { html, text } = this.templateService.render(
+      'ai-platform-spend-alert',
+      {
+        window,
+        threshold: threshold.toFixed(2),
+        spend: spend.toFixed(2),
+        breakdown: rows
+          .map((row) => `${row.toolSet}: $${row.estimatedCostUsd.toFixed(2)}`)
+          .join(', '),
+      },
+    );
     await this.enqueue(
       EmailType.AI_PLATFORM_SPEND_ALERT,
       to,
@@ -206,6 +211,30 @@ export class EmailService {
       html,
       text,
       { window, threshold, spend, rows },
+    );
+  }
+
+  async sendIndexerLagAlertEmail(
+    to: string,
+    pipeline: string,
+    lagLedgers: number,
+    threshold: number,
+    suppressedCount: number,
+  ): Promise<void> {
+    const { html, text } = this.templateService.render('indexer-lag-alert', {
+      pipeline,
+      lagLedgers,
+      threshold,
+      suppressedCount,
+    });
+
+    await this.enqueue(
+      EmailType.INDEXER_LAG_ALERT,
+      to,
+      `Indexer lag alert: ${pipeline}`,
+      html,
+      text,
+      { pipeline, lagLedgers, threshold, suppressedCount },
     );
   }
 

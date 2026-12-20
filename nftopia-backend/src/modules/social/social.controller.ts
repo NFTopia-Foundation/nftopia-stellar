@@ -10,6 +10,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
+import { SocialFollowRateLimitGuard } from '../../common/guards/social-follow-rate-limit.guard';
 import { SocialService } from './social.service';
 import { Request as ExpressRequest } from 'express';
 
@@ -29,6 +30,7 @@ export class SocialController {
    * Follow a user
    * POST /social/users/:id/follow
    */
+  @UseGuards(SocialFollowRateLimitGuard)
   @Post('users/:id/follow')
   async followUser(
     @Request() req: AuthenticatedRequest,
@@ -47,6 +49,7 @@ export class SocialController {
    * Unfollow a user
    * DELETE /social/users/:id/follow
    */
+  @UseGuards(SocialFollowRateLimitGuard)
   @Delete('users/:id/follow')
   async unfollowUser(
     @Request() req: AuthenticatedRequest,

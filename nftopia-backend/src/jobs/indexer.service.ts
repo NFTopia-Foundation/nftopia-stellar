@@ -9,12 +9,17 @@ import {
   NftTransferEvent,
   NftTransferEventType,
 } from './entities/nft-transfer-event.entity';
+import { PrometheusService } from '../common/metrics/prometheus';
+import { IndexerLagAlertService } from './indexer-lag-alert.service';
 
 const LAST_LEDGER_KEY = 'last_ingested_ledger';
 const HORIZON_URL =
   process.env.HORIZON_URL ?? 'https://horizon-testnet.stellar.org';
 const FACTORY_CONTRACT = process.env.FACTORY_CONTRACT_ID ?? '';
 const MARKETPLACE_CONTRACT = process.env.MARKETPLACE_CONTRACT_ID ?? '';
+
+/** Prometheus `pipeline` label for this service (#811). */
+export const HORIZON_INGEST_PIPELINE = 'horizon_ingest';
 
 @Injectable()
 export class IndexerService implements OnModuleInit {
@@ -30,6 +35,8 @@ export class IndexerService implements OnModuleInit {
     private readonly dlqRepo: Repository<ContractEventDlq>,
     @InjectRepository(NftTransferEvent)
     private readonly transferEventRepo: Repository<NftTransferEvent>,
+    private readonly prometheus: PrometheusService,
+    private readonly lagAlert: IndexerLagAlertService,
   ) {}
 
   onModuleInit() {
@@ -66,6 +73,7 @@ export class IndexerService implements OnModuleInit {
     }
 
     let maxLedger = lastLedger;
+    let hadFetchError = false;
 
     for (const contractId of contracts) {
       try {
@@ -87,9 +95,14 @@ export class IndexerService implements OnModuleInit {
           ?.status;
         if (status === 429) {
           this.logger.warn('Horizon rate limit hit, backing off');
+          this.prometheus.incrementIndexerRun(
+            HORIZON_INGEST_PIPELINE,
+            'fetch_error',
+          );
           await this.sleep(10000);
           return;
         }
+        hadFetchError = true;
         this.logger.warn(
           `Failed to fetch txs for ${contractId}: ${String(err)}`,
         );
@@ -100,7 +113,40 @@ export class IndexerService implements OnModuleInit {
       await this.setLastIngestedLedger(maxLedger);
     }
 
+    this.prometheus.incrementIndexerRun(
+      HORIZON_INGEST_PIPELINE,
+      hadFetchError ? 'fetch_error' : 'success',
+    );
+    await this.reportHorizonLag(server, maxLedger);
+
     await this.sleep(6000); // ~1 ledger interval
+  }
+
+  /**
+   * Updates the lag gauges and checks the alert threshold (#811). Never
+   * throws — a failed lag check must not interrupt the ingestion loop.
+   */
+  private async reportHorizonLag(
+    server: Horizon.Server,
+    cursorLedger: number,
+  ): Promise<void> {
+    try {
+      const latestPage = await server.ledgers().order('desc').limit(1).call();
+      const latestLedger = latestPage.records[0]?.sequence ?? cursorLedger;
+      this.prometheus.setIndexerLedgers(
+        HORIZON_INGEST_PIPELINE,
+        latestLedger,
+        cursorLedger,
+      );
+      await this.lagAlert.checkLag(
+        HORIZON_INGEST_PIPELINE,
+        Math.max(0, latestLedger - cursorLedger),
+      );
+    } catch (err) {
+      this.logger.warn(
+        `Failed to fetch latest ledger for lag metrics: ${String(err)}`,
+      );
+    }
   }
 
   public async processTransaction(

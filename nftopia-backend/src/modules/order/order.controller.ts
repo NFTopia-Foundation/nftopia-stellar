@@ -7,6 +7,7 @@ import {
   Query,
   Patch,
   UseGuards,
+  UseInterceptors,
   Req,
 } from '@nestjs/common';
 import { OrderService } from './order.service';
@@ -16,6 +17,7 @@ import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { UserRole } from '../../common/enums/user-role.enum';
+import { IdempotencyInterceptor } from '../../common/idempotency/idempotency.interceptor';
 import type { Request as ExpressRequest } from 'express';
 
 type AuthReq = ExpressRequest & {
@@ -30,6 +32,10 @@ export class OrderController {
   // (both buyerId and sellerId are required on the DTO) rather than acting
   // on behalf of a single authenticated caller, so it is out of scope for
   // the auth hardening in #808 and intentionally left unguarded here.
+  // Idempotency-Key header support (#809): a retried request with the
+  // same key and an identical body replays the stored response instead
+  // of creating a second order.
+  @UseInterceptors(IdempotencyInterceptor)
   @Post()
   async create(@Body() createOrderDto: CreateOrderDto) {
     return this.orderService.create(createOrderDto);
@@ -55,7 +61,9 @@ export class OrderController {
     return this.orderService.updateStatus(id, status);
   }
 
+  // See the Idempotency-Key comment on create() above (#809).
   @UseGuards(JwtAuthGuard)
+  @UseInterceptors(IdempotencyInterceptor)
   @Post(':id/execute')
   async executeBundle(
     @Param('id') id: string,

@@ -6,6 +6,9 @@ import { OrderService } from './order.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { UserRole } from '../../common/enums/user-role.enum';
+import { IdempotencyInterceptor } from '../../common/idempotency/idempotency.interceptor';
+import { IdempotencyStoreService } from '../../common/idempotency/idempotency-store.service';
+import { DistributedLockService } from '../../common/locks/distributed-lock.service';
 
 interface MockRequest {
   user?: { userId?: string; stellarAddress?: string };
@@ -33,6 +36,16 @@ const jwtGuardMock = {
   }),
 };
 
+// Idempotency-Key handling is covered on its own in
+// idempotency.interceptor.spec.ts — here it's just a pass-through so
+// these controller unit tests don't need a real Redis-backed store/lock.
+const idempotencyInterceptorMock = {
+  intercept: jest.fn(
+    (_context: ExecutionContext, next: { handle: () => unknown }) =>
+      next.handle(),
+  ),
+};
+
 describe('OrderController', () => {
   let controller: OrderController;
 
@@ -44,6 +57,18 @@ describe('OrderController', () => {
       providers: [
         { provide: OrderService, useValue: mockService },
         { provide: JwtAuthGuard, useValue: jwtGuardMock },
+        {
+          provide: IdempotencyInterceptor,
+          useValue: idempotencyInterceptorMock,
+        },
+        {
+          provide: IdempotencyStoreService,
+          useValue: { get: jest.fn(), set: jest.fn() },
+        },
+        {
+          provide: DistributedLockService,
+          useValue: { acquire: jest.fn(), release: jest.fn() },
+        },
       ],
     }).compile();
 

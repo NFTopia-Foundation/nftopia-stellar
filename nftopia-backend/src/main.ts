@@ -178,6 +178,18 @@ async function bootstrapRestApi() {
   const app = await NestFactory.create(AppModule);
   app.useLogger(app.get<PinoLogger>(PinoLogger));
 
+  // Express only derives req.ip from X-Forwarded-For up to this many hops,
+  // then falls back to the socket address — without it req.ip is the
+  // immediate connection (the load balancer), and trusting that header
+  // unconditionally would let a client set its own rate-limit bucket by
+  // rotating the header (#810). Defaults to 1 (a single reverse proxy in
+  // front of the app); set TRUST_PROXY_HOPS to the real hop count.
+  (
+    app.getHttpAdapter().getInstance() as {
+      set: (key: string, value: unknown) => void;
+    }
+  ).set('trust proxy', Number(process.env.TRUST_PROXY_HOPS ?? 1));
+
   const sorobanRpcService = app.get<SorobanRpcService>(SorobanRpcService);
   const stellarAccountService = app.get<StellarAccountService>(
     StellarAccountService,

@@ -10,6 +10,8 @@ import { ContractEventDlq } from './entities/contract-event-dlq.entity';
 import { StellarNft } from '../nft/entities/stellar-nft.entity';
 import { StellarModule } from '../modules/stellar/stellar.module';
 import { NftTransferEvent } from './entities/nft-transfer-event.entity';
+import { EmailModule } from '../modules/email/email.module';
+import { IndexerLagAlertService } from './indexer-lag-alert.service';
 
 @Module({
   imports: [
@@ -21,9 +23,15 @@ import { NftTransferEvent } from './entities/nft-transfer-event.entity';
       NftTransferEvent,
     ]),
     StellarModule,
+    EmailModule,
   ],
   controllers: [DlqController],
-  providers: [IndexerService, ContractEventIndexerJob, DlqRetryWorker],
+  providers: [
+    IndexerService,
+    ContractEventIndexerJob,
+    DlqRetryWorker,
+    IndexerLagAlertService,
+  ],
   exports: [IndexerService, ContractEventIndexerJob, DlqRetryWorker],
 })
 export class IndexerModule {}

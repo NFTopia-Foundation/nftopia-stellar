@@ -10,6 +10,11 @@ import {
   getStellarConfig,
   type StellarRuntimeConfig,
 } from '../config/stellar.config';
+import { PrometheusService } from '../common/metrics/prometheus';
+import {
+  SorobanCircuitBreaker,
+  type CircuitState,
+} from './soroban-circuit-breaker';
 
 // #534: every real Soroban/Horizon RPC call in the codebase (getAccount,
 // simulateTransaction, sendTransaction, ...) routes through
@@ -249,8 +254,38 @@ export async function retrySorobanRpcCall<T>(
 @Injectable()
 export class SorobanRpcService implements OnModuleInit {
   private readonly logger = new Logger(SorobanRpcService.name);
+  private readonly circuitBreaker: SorobanCircuitBreaker;
 
-  constructor(private readonly configService: ConfigService) {}
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly prometheus: PrometheusService,
+  ) {
+    this.circuitBreaker = new SorobanCircuitBreaker({
+      failureThreshold: Number(
+        this.configService.get<string>(
+          'SOROBAN_CIRCUIT_BREAKER_FAILURE_THRESHOLD',
+        ) ?? 5,
+      ),
+      windowMs: Number(
+        this.configService.get<string>('SOROBAN_CIRCUIT_BREAKER_WINDOW_MS') ??
+          60_000,
+      ),
+      cooldownMs: Number(
+        this.configService.get<string>('SOROBAN_CIRCUIT_BREAKER_COOLDOWN_MS') ??
+          30_000,
+      ),
+      onStateChange: (state: CircuitState) => {
+        this.logger.warn(
+          `Soroban RPC circuit breaker transitioned to ${state}`,
+        );
+        this.prometheus.setSorobanCircuitState(state);
+      },
+    });
+  }
+
+  getCircuitBreakerState(): CircuitState {
+    return this.circuitBreaker.getState();
+  }
 
   async onModuleInit(): Promise<void> {
     const config = this.getRuntimeConfig();
@@ -311,17 +346,32 @@ export class SorobanRpcService implements OnModuleInit {
     return { ...sorobanRpcRetryMetrics };
   }
 
-  retryRpcCall<T>(
+  async retryRpcCall<T>(
     operation: () => Promise<T>,
     methodName?: string,
   ): Promise<T> {
     const config = this.getRuntimeConfig();
+    const name = methodName ?? 'unknown';
 
-    return retrySorobanRpcCall(operation, {
-      config,
-      methodName,
-      logger: this.logger,
-    });
+    // Checked before the retry loop starts: while open, this throws
+    // immediately without calling `operation` at all, so an outage never
+    // consumes a retry budget on top of the load it's already causing (#812).
+    this.circuitBreaker.beforeCall(name);
+
+    try {
+      const result = await retrySorobanRpcCall(operation, {
+        config,
+        methodName,
+        logger: this.logger,
+      });
+      this.circuitBreaker.recordSuccess();
+      return result;
+    } catch (error) {
+      // Deterministic errors (contract rejections, 4xx) mean the RPC
+      // answered — they aren't evidence it's down, so they don't trip it.
+      this.circuitBreaker.recordFailure(isRetryableSorobanRpcError(error));
+      throw error;
+    }
   }
 
   getNetworkContext() {
