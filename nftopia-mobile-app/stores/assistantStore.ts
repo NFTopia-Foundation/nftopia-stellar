@@ -3,6 +3,7 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { streamChatMessage, sendChatMessage, ChatRequestError } from '@/src/services/ai/aiChat.service';
 import apiClient from '@/lib/api/sample';
+import { clearAllPersistedData } from '@/src/utils/store.factory';
 import { analyticsService } from '@/src/analytics/analytics.service';
 
 // AI chat analytics must never include message content, wallet addresses, or
@@ -76,6 +77,7 @@ interface AssistantState {
   sendMessage: (text: string) => Promise<void>;
   cancelStream: () => void;
   clearConversation: () => void;
+  resetForLogout: () => Promise<void>;
 }
 
 function uid(): string {
@@ -129,6 +131,23 @@ export const useAssistantStore = create<AssistantState>()(
         get().cancelStream();
         trackAiChat('ai_chat_cleared');
         set({ messages: [], sessionId: null, error: null });
+      },
+
+      resetForLogout: async () => {
+        get().cancelStream();
+        set({
+          messages: [],
+          sessionId: null,
+          isStreaming: false,
+          error: null,
+          abortController: null,
+          usage: null,
+          isQuotaExhausted: false,
+          rateLimitRetryAt: null,
+          rateLimitRemaining: null,
+          health: 'unknown',
+        });
+        await clearAllPersistedData([ASSISTANT_STORAGE_KEY]);
       },
 
       sendMessage: async (text: string) => {

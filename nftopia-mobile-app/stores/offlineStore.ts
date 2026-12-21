@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist, type PersistOptions } from 'zustand/middleware';
 import { OfflineQueueItem, CachedData, NFT, Collection, Notification } from '@/types';
+import { clearAllPersistedData } from '@/src/utils/store.factory';
 
 interface OfflineStore {
   isOnline: boolean;
@@ -28,6 +29,7 @@ interface OfflineStore {
   clearCache: () => void;
   canPerformWriteAction: () => boolean;
   blockWriteActions: (blocked: boolean) => void;
+  resetForLogout: () => Promise<void>;
 }
 
 const initialCachedData: CachedData = {
@@ -41,6 +43,7 @@ const initialCachedData: CachedData = {
 };
 
 let queueProcessing: Promise<void> | null = null;
+let queueGeneration = 0;
 
 export const useOfflineStore = create<OfflineStore>()(
   persist(
@@ -81,22 +84,25 @@ export const useOfflineStore = create<OfflineStore>()(
       processQueue: () => {
         if (queueProcessing) return queueProcessing;
 
+        const generation = queueGeneration;
         const { queue, isOnline } = get();
         if (!isOnline || queue.length === 0) return Promise.resolve();
 
         queueProcessing = (async () => {
           for (const queuedItem of queue) {
-            if (!get().isOnline) break;
+            if (!get().isOnline || generation !== queueGeneration) break;
 
             const item = get().queue.find(({ id }) => id === queuedItem.id);
             if (!item) continue;
 
             try {
-              await processOfflineAction(item);
+              await processOfflineAction(item, () => generation === queueGeneration);
+              if (generation !== queueGeneration) break;
               set((state) => ({
                 queue: state.queue.filter(({ id }) => id !== item.id),
               }));
             } catch {
+              if (generation !== queueGeneration) break;
               if (item.retryCount < item.maxRetries) {
                 set((state) => ({
                   queue: state.queue.map((queued) =>
@@ -215,6 +221,17 @@ export const useOfflineStore = create<OfflineStore>()(
       clearCache: () => {
         set({ cachedData: initialCachedData, lastSync: null });
       },
+
+      resetForLogout: async () => {
+        queueGeneration += 1;
+        set({
+          queue: [],
+          cachedData: initialCachedData,
+          lastSync: null,
+          writeActionsBlocked: false,
+        });
+        await clearAllPersistedData(['offline-storage']);
+      },
     }),
     {
       name: 'offline-storage',
@@ -228,8 +245,9 @@ export const useOfflineStore = create<OfflineStore>()(
   )
 );
 
-async function processOfflineAction(item: OfflineQueueItem): Promise<void> {
+async function processOfflineAction(item: OfflineQueueItem, isCurrent: () => boolean): Promise<void> {
   const apiClient = (await import('@/lib/api/sample')).default;
+  if (!isCurrent()) return;
   switch (item.action) {
     case 'mint_nft':
       await apiClient.mintNFT(item.payload);

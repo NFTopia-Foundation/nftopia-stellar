@@ -1,7 +1,9 @@
 import { create } from 'zustand';
-import { persist, PersistOptions } from 'zustand/middleware';
+import { persist, createJSONStorage, PersistOptions } from 'zustand/middleware';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SearchResult, SearchFilters, NFT, Collection, CreatorProfile } from '@/types';
 import apiClient from '@/lib/api/sample';
+import { clearAllPersistedData } from '@/src/utils/store.factory';
 
 interface SearchStore {
   query: string;
@@ -18,6 +20,7 @@ interface SearchStore {
   clearSearch: () => void;
   addRecentSearch: (query: string) => void;
   clearRecentSearches: () => void;
+  resetForLogout: () => Promise<void>;
 }
 
 export const useSearchStore = create<SearchStore>()(
@@ -83,9 +86,25 @@ export const useSearchStore = create<SearchStore>()(
       clearRecentSearches: () => {
         set({ recentSearches: [] });
       },
+
+      resetForLogout: async () => {
+        const { debounceTimer } = get();
+        if (debounceTimer) clearTimeout(debounceTimer);
+        set({
+          query: '',
+          results: null,
+          filters: { type: 'all', sortBy: 'relevance' },
+          loading: false,
+          error: null,
+          recentSearches: [],
+          debounceTimer: null,
+        });
+        await clearAllPersistedData(['search-storage']);
+      },
     }),
     {
       name: 'search-storage',
+      storage: createJSONStorage(() => AsyncStorage),
       partialize: (state: SearchStore) => ({
         recentSearches: state.recentSearches,
       }),
