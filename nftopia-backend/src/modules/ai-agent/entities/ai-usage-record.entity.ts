@@ -7,9 +7,9 @@ import {
 } from 'typeorm';
 
 /**
- * One row per completed /ai/chat call. Token counts come straight from
- * finalMessage.usage (the last turn of the tool-calling loop, per the
- * Anthropic SDK) — see AiAgentService.chat.
+ * One row per completed /ai/chat call. Token counts are summed across
+ * every tool-runner iteration of the exchange (#816), not just its final
+ * turn — see AiAgentService.chat / runStreamGeneration.
  */
 @Entity('ai_usage_records')
 @Index(['userId', 'createdAt'])
@@ -42,6 +42,20 @@ export class AiUsageRecord {
 
   @Column({ name: 'total_tokens', type: 'int' })
   totalTokens: number;
+
+  @Column({
+    name: 'cache_creation_input_tokens',
+    type: 'int',
+    default: 0,
+  })
+  cacheCreationInputTokens: number;
+
+  @Column({
+    name: 'cache_read_input_tokens',
+    type: 'int',
+    default: 0,
+  })
+  cacheReadInputTokens: number;
 
   @Column({
     name: 'estimated_cost_usd',

@@ -31,6 +31,7 @@ describe('OrderService', () => {
       createQueryBuilder: jest.fn(),
       create: jest.fn().mockReturnValue({}),
       save: jest.fn().mockResolvedValue({}),
+      findOne: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -160,77 +161,158 @@ describe('OrderService', () => {
     });
   });
 
-  describe('executeBundle', () => {
-    it('should successfully execute bundle', async () => {
+  describe('executeBundle (#808)', () => {
+    const bundleOrder = {
+      id: 'order-1',
+      transactionHash: '123',
+      buyerId: 'buyer-id',
+      sellerId: 'seller-id',
+    } as Order;
+
+    it('should successfully execute bundle for the order buyer', async () => {
+      orderRepository.findOne.mockResolvedValue(bundleOrder);
       jest
         .spyOn(settlementClient, 'executeBundle')
         .mockResolvedValue({ success: true });
-      const result = await service.executeBundle('123', 'buyer-id', '100');
+      const result = await service.executeBundle(
+        '123',
+        'buyer-id',
+        'GBUYERADDRESS',
+        '100',
+      );
       expect(result).toEqual({ success: true });
+      expect(orderRepository.findOne).toHaveBeenCalledWith({
+        where: { transactionHash: '123' },
+      });
       expect(settlementClient.executeBundle).toHaveBeenCalledWith(
         123,
-        'buyer-id',
+        'GBUYERADDRESS',
         '100',
       );
     });
 
+    it('throws NotFoundException when no order matches the bundle id', async () => {
+      orderRepository.findOne.mockResolvedValue(null);
+      await expect(
+        service.executeBundle('123', 'buyer-id', 'GBUYERADDRESS'),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(settlementClient.executeBundle).not.toHaveBeenCalled();
+    });
+
+    it('throws ForbiddenException when the caller is not the order buyer', async () => {
+      orderRepository.findOne.mockResolvedValue(bundleOrder);
+      await expect(
+        service.executeBundle('123', 'someone-else', 'GSOMEADDRESS'),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(settlementClient.executeBundle).not.toHaveBeenCalled();
+    });
+
+    it('throws BadRequestException when the buyer has no linked wallet', async () => {
+      orderRepository.findOne.mockResolvedValue(bundleOrder);
+      await expect(
+        service.executeBundle('123', 'buyer-id', undefined),
+      ).rejects.toThrow('No wallet linked to this account');
+      expect(settlementClient.executeBundle).not.toHaveBeenCalled();
+    });
+
     it('should map timeout error correctly', async () => {
+      orderRepository.findOne.mockResolvedValue(bundleOrder);
       jest
         .spyOn(settlementClient, 'executeBundle')
         .mockRejectedValue(new Error('timeout'));
-      await expect(service.executeBundle('123', 'buyer-id')).rejects.toThrow(
-        'Bundle execution timed out',
-      );
+      await expect(
+        service.executeBundle('123', 'buyer-id', 'GBUYERADDRESS'),
+      ).rejects.toThrow('Bundle execution timed out');
     });
 
     it('should map insufficient funds error correctly', async () => {
+      orderRepository.findOne.mockResolvedValue(bundleOrder);
       jest
         .spyOn(settlementClient, 'executeBundle')
         .mockRejectedValue(new Error('insufficient funds'));
-      await expect(service.executeBundle('123', 'buyer-id')).rejects.toThrow(
-        'Insufficient funds to execute bundle',
-      );
+      await expect(
+        service.executeBundle('123', 'buyer-id', 'GBUYERADDRESS'),
+      ).rejects.toThrow('Insufficient funds to execute bundle');
     });
 
     it('should map expired error correctly', async () => {
+      orderRepository.findOne.mockResolvedValue(bundleOrder);
       jest
         .spyOn(settlementClient, 'executeBundle')
         .mockRejectedValue(new Error('expired'));
-      await expect(service.executeBundle('123', 'buyer-id')).rejects.toThrow(
-        'Bundle has expired',
-      );
+      await expect(
+        service.executeBundle('123', 'buyer-id', 'GBUYERADDRESS'),
+      ).rejects.toThrow('Bundle has expired');
     });
 
     it('should map sold error correctly', async () => {
+      orderRepository.findOne.mockResolvedValue(bundleOrder);
       jest
         .spyOn(settlementClient, 'executeBundle')
         .mockRejectedValue(new Error('sold'));
-      await expect(service.executeBundle('123', 'buyer-id')).rejects.toThrow(
-        'One or more items in the bundle are already sold',
-      );
+      await expect(
+        service.executeBundle('123', 'buyer-id', 'GBUYERADDRESS'),
+      ).rejects.toThrow('One or more items in the bundle are already sold');
     });
   });
 
-  describe('cancelBundle', () => {
-    it('should successfully cancel bundle', async () => {
+  describe('cancelBundle (#808)', () => {
+    const bundleOrder = {
+      id: 'order-1',
+      transactionHash: '123',
+      buyerId: 'buyer-id',
+      sellerId: 'seller-id',
+    } as Order;
+
+    it('should successfully cancel bundle for the order seller', async () => {
+      orderRepository.findOne.mockResolvedValue(bundleOrder);
       jest
         .spyOn(settlementClient, 'cancelBundle')
         .mockResolvedValue({ success: true });
-      const result = await service.cancelBundle('123', 'seller-id');
+      const result = await service.cancelBundle(
+        '123',
+        'seller-id',
+        'GSELLERADDRESS',
+      );
       expect(result).toEqual({ success: true });
       expect(settlementClient.cancelBundle).toHaveBeenCalledWith(
         123,
-        'seller-id',
+        'GSELLERADDRESS',
       );
     });
 
+    it('throws NotFoundException when no order matches the bundle id', async () => {
+      orderRepository.findOne.mockResolvedValue(null);
+      await expect(
+        service.cancelBundle('123', 'seller-id', 'GSELLERADDRESS'),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      expect(settlementClient.cancelBundle).not.toHaveBeenCalled();
+    });
+
+    it('throws ForbiddenException when the caller is not the order seller', async () => {
+      orderRepository.findOne.mockResolvedValue(bundleOrder);
+      await expect(
+        service.cancelBundle('123', 'someone-else', 'GSOMEADDRESS'),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(settlementClient.cancelBundle).not.toHaveBeenCalled();
+    });
+
+    it('throws BadRequestException when the seller has no linked wallet', async () => {
+      orderRepository.findOne.mockResolvedValue(bundleOrder);
+      await expect(
+        service.cancelBundle('123', 'seller-id', undefined),
+      ).rejects.toThrow('No wallet linked to this account');
+      expect(settlementClient.cancelBundle).not.toHaveBeenCalled();
+    });
+
     it('should map timeout error correctly', async () => {
+      orderRepository.findOne.mockResolvedValue(bundleOrder);
       jest
         .spyOn(settlementClient, 'cancelBundle')
         .mockRejectedValue(new Error('timeout'));
-      await expect(service.cancelBundle('123', 'seller-id')).rejects.toThrow(
-        'Bundle cancellation timed out',
-      );
+      await expect(
+        service.cancelBundle('123', 'seller-id', 'GSELLERADDRESS'),
+      ).rejects.toThrow('Bundle cancellation timed out');
     });
   });
 

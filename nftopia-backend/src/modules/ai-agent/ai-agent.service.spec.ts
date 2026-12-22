@@ -4,6 +4,7 @@ import {
   InternalServerErrorException,
   NotFoundException,
   ServiceUnavailableException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 
 // Anthropic() reads ANTHROPIC_API_KEY at construction time. Without one it
@@ -13,6 +14,12 @@ import {
 process.env.ANTHROPIC_API_KEY = 'test-anthropic-key';
 
 import { AiAgentService } from './ai-agent.service';
+import {
+  AI_MODEL_REFUSED_CODE,
+  AI_REFUSAL_USER_MESSAGE,
+  AI_RESPONSE_TRUNCATED_CODE,
+  AI_TRUNCATION_MESSAGE,
+} from './ai-stop-reason';
 import { PromptInjectionService } from './prompt-injection.service';
 import { registerToolSet, unregisterToolSet } from './tools/tool-set.registry';
 import { MARKETPLACE_TOOL_NAMES } from './tools/marketplace.tools';
@@ -77,11 +84,27 @@ describe('AiAgentService', () => {
     );
   });
 
-  const mockToolRunner = (finalMessage: unknown) => {
+  // The real tool runner is an async-iterable yielding one message per
+  // tool-calling-loop iteration (#816) — chat() drives it with
+  // `for await`, so the mock must be iterable too, not just a resolved
+  // promise.
+  const mockToolRunner = (...messages: unknown[]) => {
     const client = (service as unknown as { client: unknown }).client as {
       beta: { messages: { toolRunner: jest.Mock } };
     };
-    client.beta.messages.toolRunner = jest.fn().mockResolvedValue(finalMessage);
+    client.beta.messages.toolRunner = jest.fn().mockReturnValue({
+      [Symbol.asyncIterator]: () => {
+        let i = 0;
+        return {
+          next: () =>
+            Promise.resolve(
+              i < messages.length
+                ? { value: messages[i++], done: false }
+                : { value: undefined, done: true },
+            ),
+        };
+      },
+    });
     return client.beta.messages.toolRunner;
   };
 
@@ -195,6 +218,52 @@ describe('AiAgentService', () => {
         'claude-opus-5',
         1234,
         567,
+        'chat',
+        0,
+        0,
+      );
+    });
+
+    it('sums usage (including cache tokens) across every tool-runner iteration, not just the final one (#816)', async () => {
+      mockToolRunner(
+        makeFinalMessage({
+          model: 'claude-opus-5',
+          stop_reason: 'tool_use',
+          content: [
+            { type: 'tool_use', id: 't1', name: 'search_nfts', input: {} },
+          ],
+          usage: {
+            input_tokens: 1000,
+            output_tokens: 50,
+            cache_creation_input_tokens: 200,
+            cache_read_input_tokens: 10,
+          },
+        }),
+        makeFinalMessage({
+          model: 'claude-opus-5',
+          usage: {
+            input_tokens: 1200,
+            output_tokens: 80,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 300,
+          },
+        }),
+      );
+
+      await service.chat(
+        'user-1',
+        'marketplace-assistant',
+        'Find me a rare NFT',
+      );
+
+      expect(aiUsageService.recordUsage).toHaveBeenCalledWith(
+        'user-1',
+        'claude-opus-5',
+        2200,
+        130,
+        'chat',
+        200,
+        310,
       );
     });
 
@@ -389,9 +458,11 @@ describe('AiAgentService', () => {
       const client = (service as unknown as { client: unknown }).client as {
         beta: { messages: { toolRunner: jest.Mock } };
       };
-      client.beta.messages.toolRunner = jest
-        .fn()
-        .mockRejectedValue(new Error('boom'));
+      client.beta.messages.toolRunner = jest.fn().mockReturnValue({
+        [Symbol.asyncIterator]: () => ({
+          next: () => Promise.reject(new Error('boom')),
+        }),
+      });
 
       await expect(
         service.chat('user-1', 'marketplace-assistant', 'hi'),
@@ -579,6 +650,105 @@ describe('AiAgentService', () => {
 
   // ── draftListing / creator co-pilot (#528) ────────────────────────────
 
+  describe('refusal and max_tokens handling (#819)', () => {
+    it('returns a clear message and does not persist an empty assistant turn on refusal', async () => {
+      mockToolRunner(
+        makeFinalMessage({
+          stop_reason: 'refusal',
+          stop_details: {
+            type: 'refusal',
+            category: 'general_harms',
+            explanation: 'Declined by policy.',
+          },
+          content: [],
+        }),
+      );
+
+      const result = await service.chat(
+        'user-1',
+        'marketplace-assistant',
+        'Do something harmful',
+      );
+
+      expect(result).toEqual({
+        reply: AI_REFUSAL_USER_MESSAGE,
+        sessionId: 'session-1',
+      });
+      expect(chatSessionService.appendExchange).not.toHaveBeenCalled();
+      // The call was still billed, so usage is recorded.
+      expect(aiUsageService.recordUsage).toHaveBeenCalledWith(
+        'user-1',
+        'claude-opus-5',
+        500,
+        150,
+        'chat',
+        0,
+        0,
+      );
+    });
+
+    it('never persists a partial text block from a refused turn', async () => {
+      mockToolRunner(
+        makeFinalMessage({
+          stop_reason: 'refusal',
+          stop_details: {
+            type: 'refusal',
+            category: 'cyber',
+            explanation: null,
+          },
+          content: [{ type: 'text', text: 'Partial ' }],
+        }),
+      );
+
+      const result = await service.chat(
+        'user-1',
+        'marketplace-assistant',
+        'anything',
+      );
+
+      expect(result.reply).toBe(AI_REFUSAL_USER_MESSAGE);
+      expect(chatSessionService.appendExchange).not.toHaveBeenCalled();
+    });
+
+    it('surfaces max_tokens truncation explicitly instead of a silent partial answer', async () => {
+      mockToolRunner(
+        makeFinalMessage({
+          stop_reason: 'max_tokens',
+          content: [{ type: 'text', text: 'Partial answer' }],
+        }),
+      );
+
+      const result = await service.chat(
+        'user-1',
+        'marketplace-assistant',
+        'Write a very long answer',
+      );
+
+      expect(result.reply).toContain('Partial answer');
+      expect(result.reply).toContain(AI_TRUNCATION_MESSAGE);
+      expect(chatSessionService.appendExchange).toHaveBeenCalledWith(
+        'session-1',
+        'Write a very long answer',
+        result.reply,
+      );
+    });
+
+    it('returns the truncation message when a truncated response has no text at all', async () => {
+      mockToolRunner(
+        makeFinalMessage({ stop_reason: 'max_tokens', content: [] }),
+      );
+
+      const result = await service.chat(
+        'user-1',
+        'marketplace-assistant',
+        'Hi',
+      );
+
+      expect(result.reply).toBe(AI_TRUNCATION_MESSAGE);
+      expect(result.reply.length).toBeGreaterThan(0);
+    });
+  });
+
   describe('draftListing (#528)', () => {
     const NFT_ID = '123e4567-e89b-12d3-a456-426614174000';
     const OTHER_NFT_ID = '00000000-0000-4000-8000-000000000000';
@@ -724,6 +894,62 @@ describe('AiAgentService', () => {
       await expect(
         draftService.draftListing('user-1', NFT_ID),
       ).rejects.toBeInstanceOf(InternalServerErrorException);
+    });
+
+    it('rejects a refused draft with a clear 422 instead of a generic missing-tool error (#819)', async () => {
+      mockMessagesCreate({
+        model: 'claude-opus-5',
+        stop_reason: 'refusal',
+        stop_details: {
+          type: 'refusal',
+          category: 'general_harms',
+          explanation: 'Declined by policy.',
+        },
+        content: [],
+        usage: { input_tokens: 100, output_tokens: 0 },
+      });
+
+      let caught: unknown;
+      try {
+        await draftService.draftListing('user-1', NFT_ID);
+      } catch (error) {
+        caught = error;
+      }
+
+      expect(caught).toBeInstanceOf(UnprocessableEntityException);
+      expect(
+        (caught as UnprocessableEntityException).getResponse(),
+      ).toMatchObject({
+        statusCode: 422,
+        code: AI_MODEL_REFUSED_CODE,
+        message: AI_REFUSAL_USER_MESSAGE,
+        category: 'general_harms',
+      });
+    });
+
+    it('rejects a max_tokens-truncated draft explicitly instead of parsing partial tool input (#819)', async () => {
+      mockMessagesCreate({
+        model: 'claude-opus-5',
+        stop_reason: 'max_tokens',
+        content: [{ type: 'text', text: '{"nftId": "' }],
+        usage: { input_tokens: 100, output_tokens: 2000 },
+      });
+
+      let caught: unknown;
+      try {
+        await draftService.draftListing('user-1', NFT_ID);
+      } catch (error) {
+        caught = error;
+      }
+
+      expect(caught).toBeInstanceOf(UnprocessableEntityException);
+      expect(
+        (caught as UnprocessableEntityException).getResponse(),
+      ).toMatchObject({
+        statusCode: 422,
+        code: AI_RESPONSE_TRUNCATED_CODE,
+        message: AI_TRUNCATION_MESSAGE,
+      });
     });
 
     it('records usage after a successful draft', async () => {

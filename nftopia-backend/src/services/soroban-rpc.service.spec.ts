@@ -1,4 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import { ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { trace } from '@opentelemetry/api';
 import {
@@ -12,16 +13,20 @@ import {
   sorobanRpcRetryMetrics,
   type SorobanRpcRetryOptions,
 } from './soroban-rpc.service';
+import { PrometheusService } from '../common/metrics/prometheus';
 
 describe('SorobanRpcService', () => {
   let service: SorobanRpcService;
   let configService: ConfigService;
+  let prometheus: { setSorobanCircuitState: jest.Mock };
 
   const originalFetch = global.fetch;
   const originalNodeEnv = process.env.NODE_ENV;
 
   beforeEach(async () => {
     process.env.NODE_ENV = 'test';
+
+    prometheus = { setSorobanCircuitState: jest.fn() };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -44,6 +49,10 @@ describe('SorobanRpcService', () => {
               return values[key];
             }),
           },
+        },
+        {
+          provide: PrometheusService,
+          useValue: prometheus,
         },
       ],
     }).compile();
@@ -247,6 +256,106 @@ describe('SorobanRpcService', () => {
       ).rejects.toThrow();
 
       expect(exporter.getFinishedSpans()).toHaveLength(1);
+    });
+  });
+
+  describe('circuit breaker integration via retryRpcCall (#812)', () => {
+    const buildService = (
+      overrides: Record<string, string | undefined> = {},
+    ) => {
+      const breakerPrometheus = { setSorobanCircuitState: jest.fn() };
+      const values: Record<string, string | undefined> = {
+        STELLAR_NETWORK: 'TESTNET',
+        STELLAR_HORIZON_URL: 'https://horizon-testnet.stellar.org',
+        SOROBAN_RPC_URL: 'https://soroban-testnet.stellar.org',
+        SOROBAN_RPC_MAX_RETRIES: '1',
+        SOROBAN_RPC_RETRY_DELAY_MS: '1',
+        SOROBAN_RPC_RETRY_BACKOFF_MULTIPLIER: '1',
+        SOROBAN_RPC_RETRY_MAX_DELAY_MS: '1',
+        SOROBAN_CIRCUIT_BREAKER_FAILURE_THRESHOLD: '2',
+        SOROBAN_CIRCUIT_BREAKER_WINDOW_MS: '60000',
+        SOROBAN_CIRCUIT_BREAKER_COOLDOWN_MS: '50',
+        ...overrides,
+      };
+      const configServiceMock = {
+        get: jest.fn((key: string) => values[key]),
+      } as unknown as ConfigService;
+      return {
+        breakerService: new SorobanRpcService(
+          configServiceMock,
+          breakerPrometheus as unknown as PrometheusService,
+        ),
+        breakerPrometheus,
+      };
+    };
+
+    it('opens after the configured failure threshold and fails fast without calling the operation', async () => {
+      const { breakerService, breakerPrometheus } = buildService();
+      const operation = jest
+        .fn()
+        .mockRejectedValue(
+          Object.assign(new Error('unavailable'), { status: 503 }),
+        );
+
+      await expect(
+        breakerService.retryRpcCall(operation, 'getAccount'),
+      ).rejects.toThrow();
+      await expect(
+        breakerService.retryRpcCall(operation, 'getAccount'),
+      ).rejects.toThrow();
+      expect(breakerService.getCircuitBreakerState()).toBe('open');
+      expect(breakerPrometheus.setSorobanCircuitState).toHaveBeenCalledWith(
+        'open',
+      );
+
+      operation.mockClear();
+      await expect(
+        breakerService.retryRpcCall(operation, 'getAccount'),
+      ).rejects.toThrow(ServiceUnavailableException);
+      expect(operation).not.toHaveBeenCalled();
+    });
+
+    it('does not trip the breaker on deterministic (non-retryable) errors', async () => {
+      const { breakerService } = buildService();
+      const operation = jest
+        .fn()
+        .mockRejectedValue(
+          Object.assign(new Error('bad request'), { status: 400 }),
+        );
+
+      for (let i = 0; i < 5; i++) {
+        await expect(
+          breakerService.retryRpcCall(operation, 'simulateTransaction'),
+        ).rejects.toThrow();
+      }
+
+      expect(breakerService.getCircuitBreakerState()).toBe('closed');
+      expect(operation).toHaveBeenCalledTimes(5);
+    });
+
+    it('recovers via a half-open probe after the cooldown elapses', async () => {
+      const { breakerService } = buildService();
+      const failing = jest
+        .fn()
+        .mockRejectedValue(
+          Object.assign(new Error('unavailable'), { status: 503 }),
+        );
+
+      await expect(
+        breakerService.retryRpcCall(failing, 'getAccount'),
+      ).rejects.toThrow();
+      await expect(
+        breakerService.retryRpcCall(failing, 'getAccount'),
+      ).rejects.toThrow();
+      expect(breakerService.getCircuitBreakerState()).toBe('open');
+
+      await new Promise((resolve) => setTimeout(resolve, 60));
+
+      const succeeding = jest.fn().mockResolvedValue('ok');
+      await expect(
+        breakerService.retryRpcCall(succeeding, 'getAccount'),
+      ).resolves.toBe('ok');
+      expect(breakerService.getCircuitBreakerState()).toBe('closed');
     });
   });
 });

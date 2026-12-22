@@ -26,6 +26,8 @@ import { getLoggerConfig } from '../config/logger.config';
 import { CorrelationIdMiddleware } from '../common/middleware/correlation-id.middleware';
 import { pubSubProvider } from './pubsub/pubsub.provider';
 import { AuctionBidPublisher } from './pubsub/auction-bid.publisher';
+import { getDatabaseSyncConfig } from '../config/database.config';
+import { join } from 'path';
 
 const jwtAccessExpiresInSeconds = parseInt(
   process.env.JWT_EXPIRES_IN_SECONDS || '900',
@@ -66,7 +68,11 @@ const jwtAccessExpiresInSeconds = parseInt(
         password: process.env.DB_PASS,
         database: process.env.DB_NAME,
         autoLoadEntities: true,
-        synchronize: true,
+        ...getDatabaseSyncConfig({
+          nodeEnv: process.env.NODE_ENV,
+          dbSynchronize: process.env.DB_SYNCHRONIZE,
+        }),
+        migrations: [join(__dirname, '..', 'migrations', '*.{ts,js}')],
       }),
     }),
     JwtModule.register({

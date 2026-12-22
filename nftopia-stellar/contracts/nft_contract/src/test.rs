@@ -1093,7 +1093,82 @@ fn test_initialize_with_zero_supply_cap_fails() {
     };
 
     let result = client.try_initialize(&admin, &config, &None);
-    assert!(result.is_err());
+    assert_eq!(
+        result,
+        Err(Ok(crate::error::ContractError::SupplyCapTooLow))
+    );
+}
+
+#[test]
+fn test_initialize_with_minimum_supply_cap_succeeds() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Address::generate(&env);
+    let contract_id = env.register(NftContract, ());
+    let client = NftContractClient::new(&env, &contract_id);
+
+    let config = CollectionConfig {
+        name: String::from_str(&env, "Test Collection"),
+        symbol: String::from_str(&env, "TEST"),
+        base_uri: String::from_str(&env, ""),
+        max_supply: 1, // Boundary: MIN_SUPPLY_CAP
+        mint_price: None,
+        is_revealed: true,
+        metadata_is_frozen: false,
+    };
+
+    client.initialize(&admin, &config, &None);
+    assert_eq!(client.get_max_supply(), 1);
+}
+
+#[test]
+fn test_initialize_at_exact_hard_cap_succeeds() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Address::generate(&env);
+    let contract_id = env.register(NftContract, ());
+    let client = NftContractClient::new(&env, &contract_id);
+
+    let config = CollectionConfig {
+        name: String::from_str(&env, "Test Collection"),
+        symbol: String::from_str(&env, "TEST"),
+        base_uri: String::from_str(&env, ""),
+        max_supply: 1_000_000, // Boundary: MAX_SUPPLY_HARD_CAP, still valid
+        mint_price: None,
+        is_revealed: true,
+        metadata_is_frozen: false,
+    };
+
+    client.initialize(&admin, &config, &None);
+    assert_eq!(client.get_max_supply(), 1_000_000);
+}
+
+#[test]
+fn test_initialize_one_above_hard_cap_fails() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Address::generate(&env);
+    let contract_id = env.register(NftContract, ());
+    let client = NftContractClient::new(&env, &contract_id);
+
+    let config = CollectionConfig {
+        name: String::from_str(&env, "Test Collection"),
+        symbol: String::from_str(&env, "TEST"),
+        base_uri: String::from_str(&env, ""),
+        max_supply: 1_000_001, // Boundary: one past MAX_SUPPLY_HARD_CAP
+        mint_price: None,
+        is_revealed: true,
+        metadata_is_frozen: false,
+    };
+
+    let result = client.try_initialize(&admin, &config, &None);
+    assert_eq!(
+        result,
+        Err(Ok(crate::error::ContractError::SupplyCapTooHigh))
+    );
 }
 
 #[test]
@@ -1116,7 +1191,10 @@ fn test_initialize_with_excessive_supply_cap_fails() {
     };
 
     let result = client.try_initialize(&admin, &config, &None);
-    assert!(result.is_err());
+    assert_eq!(
+        result,
+        Err(Ok(crate::error::ContractError::SupplyCapTooHigh))
+    );
 }
 
 #[test]
@@ -1185,7 +1263,11 @@ fn test_mint_exceeding_cap_fails() {
 
     // Third mint should fail
     let result = client.try_mint(&admin, &user, &uri, &Vec::new(&env), &None);
-    assert!(result.is_err());
+    assert_eq!(
+        result,
+        Err(Ok(crate::error::ContractError::SupplyLimitExceeded))
+    );
+    assert_eq!(client.total_supply(), 2);
 }
 
 #[test]
@@ -1257,7 +1339,10 @@ fn test_batch_mint_exceeding_cap_fails() {
     }
 
     let result = client.try_batch_mint(&admin, &recipients, &uris, &all_attrs);
-    assert!(result.is_err());
+    assert_eq!(
+        result,
+        Err(Ok(crate::error::ContractError::SupplyLimitExceeded))
+    );
     assert_eq!(client.total_supply(), 0);
 }
 
@@ -1329,8 +1414,44 @@ fn test_update_max_supply_below_current_supply_fails() {
 
     // Update cap to 50 (< current supply) - should fail
     let result = client.try_update_max_supply(&admin, &50);
-    assert!(result.is_err());
+    assert_eq!(
+        result,
+        Err(Ok(crate::error::ContractError::SupplyCapBelowCurrentSupply))
+    );
     assert_eq!(client.get_max_supply(), 1000);
+}
+
+#[test]
+fn test_update_max_supply_to_current_supply_succeeds() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Address::generate(&env);
+    let contract_id = env.register(NftContract, ());
+    let client = NftContractClient::new(&env, &contract_id);
+
+    let config = CollectionConfig {
+        name: String::from_str(&env, "Test"),
+        symbol: String::from_str(&env, "TST"),
+        base_uri: String::from_str(&env, ""),
+        max_supply: 1000,
+        mint_price: None,
+        is_revealed: true,
+        metadata_is_frozen: false,
+    };
+
+    client.initialize(&admin, &config, &None);
+
+    let user = Address::generate(&env);
+    let uri = String::from_str(&env, "ipfs://hash");
+    for _ in 0..100u32 {
+        client.mint(&admin, &user, &uri, &Vec::new(&env), &None);
+    }
+
+    // Lowering the cap to exactly the current supply is allowed (boundary).
+    client.update_max_supply(&admin, &100);
+    assert_eq!(client.get_max_supply(), 100);
+    assert_eq!(client.remaining_supply(), 0);
 }
 
 #[test]
@@ -1356,7 +1477,7 @@ fn test_update_max_supply_by_non_admin_fails() {
 
     let non_admin = Address::generate(&env);
     let result = client.try_update_max_supply(&non_admin, &500);
-    assert!(result.is_err());
+    assert_eq!(result, Err(Ok(crate::error::ContractError::NotAuthorized)));
     assert_eq!(client.get_max_supply(), 1000);
 }
 
@@ -1416,7 +1537,10 @@ fn test_update_max_supply_to_zero_fails() {
     client.initialize(&admin, &config, &None);
 
     let result = client.try_update_max_supply(&admin, &0);
-    assert!(result.is_err());
+    assert_eq!(
+        result,
+        Err(Ok(crate::error::ContractError::SupplyCapTooLow))
+    );
     assert_eq!(client.get_max_supply(), 100);
 }
 
@@ -1442,6 +1566,65 @@ fn test_update_max_supply_above_hard_cap_fails() {
     client.initialize(&admin, &config, &None);
 
     let result = client.try_update_max_supply(&admin, &2_000_000);
-    assert!(result.is_err());
+    assert_eq!(
+        result,
+        Err(Ok(crate::error::ContractError::SupplyCapTooHigh))
+    );
     assert_eq!(client.get_max_supply(), 100);
+}
+
+#[test]
+fn test_update_max_supply_one_above_hard_cap_fails() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Address::generate(&env);
+    let contract_id = env.register(NftContract, ());
+    let client = NftContractClient::new(&env, &contract_id);
+
+    let config = CollectionConfig {
+        name: String::from_str(&env, "Test"),
+        symbol: String::from_str(&env, "TST"),
+        base_uri: String::from_str(&env, ""),
+        max_supply: 100,
+        mint_price: None,
+        is_revealed: true,
+        metadata_is_frozen: false,
+    };
+
+    client.initialize(&admin, &config, &None);
+
+    // Boundary: exactly one past MAX_SUPPLY_HARD_CAP.
+    let result = client.try_update_max_supply(&admin, &1_000_001);
+    assert_eq!(
+        result,
+        Err(Ok(crate::error::ContractError::SupplyCapTooHigh))
+    );
+    assert_eq!(client.get_max_supply(), 100);
+}
+
+#[test]
+fn test_update_max_supply_at_exact_hard_cap_succeeds() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Address::generate(&env);
+    let contract_id = env.register(NftContract, ());
+    let client = NftContractClient::new(&env, &contract_id);
+
+    let config = CollectionConfig {
+        name: String::from_str(&env, "Test"),
+        symbol: String::from_str(&env, "TST"),
+        base_uri: String::from_str(&env, ""),
+        max_supply: 100,
+        mint_price: None,
+        is_revealed: true,
+        metadata_is_frozen: false,
+    };
+
+    client.initialize(&admin, &config, &None);
+
+    // Boundary: exactly MAX_SUPPLY_HARD_CAP is still a valid cap.
+    client.update_max_supply(&admin, &1_000_000);
+    assert_eq!(client.get_max_supply(), 1_000_000);
 }

@@ -5,6 +5,35 @@ import { useAuth } from '../auth/useAuth'
 import { DataTable, type Column } from '../components/DataTable'
 import { BanUserDialog } from '../components/BanUserDialog'
 import { UserDetailModal, type UserDetailData } from '../components/UserDetailModal'
+import { mapWithConcurrency } from '../utils/concurrency'
+
+const BULK_BAN_CONCURRENCY = 4
+
+export interface BulkBanUserResult {
+  user: UserSummary
+  status: 'succeeded' | 'failed'
+  error?: string
+}
+
+async function extractBanErrorMessage(res: Response): Promise<string> {
+  const text = await res.text().catch(() => '')
+  if (!text) return `Ban failed with status ${res.status}`
+  try {
+    const parsed = JSON.parse(text) as { message?: string | string[]; error?: string }
+    if (Array.isArray(parsed.message) && parsed.message.length > 0) {
+      return parsed.message.join(', ')
+    }
+    if (typeof parsed.message === 'string' && parsed.message.trim()) {
+      return parsed.message
+    }
+    if (typeof parsed.error === 'string' && parsed.error.trim()) {
+      return parsed.error
+    }
+  } catch {
+    // Non-JSON response; use raw text below
+  }
+  return text
+}
 
 export interface UserSummary {
   id: string
@@ -40,8 +69,11 @@ function unwrapDetail(body: unknown): UserDetailData | null {
 }
 
 export default function UsersPage() {
-  const { store } = useAuth()
+  const { state, store } = useAuth()
   const api = useMemo(() => createAuthorizedFetch(store), [store])
+  const authState = state ?? store.getState()
+  const currentAdminId =
+    authState?.status === 'authenticated' ? (authState.user?.id ?? null) : null
 
   // Filters & Pagination State
   const [search, setSearch] = useState('')
@@ -57,6 +89,13 @@ export default function UsersPage() {
   const [error, setError] = useState<string | null>(null)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
 
+  // Multi-select & Bulk Ban State
+  const [selected, setSelected] = useState<string[]>([])
+  const [selectedUsersMap, setSelectedUsersMap] = useState<Record<string, UserSummary>>({})
+  const [banBulkTargets, setBanBulkTargets] = useState<UserSummary[]>([])
+  const [banProgress, setBanProgress] = useState<{ completed: number; total: number } | null>(null)
+  const [bulkBanResults, setBulkBanResults] = useState<BulkBanUserResult[] | null>(null)
+
   // Modals State
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null)
   const [detailModalOpen, setDetailModalOpen] = useState(false)
@@ -70,6 +109,12 @@ export default function UsersPage() {
   const [banError, setBanError] = useState<string | null>(null)
 
   const [unbanning, setUnbanning] = useState(false)
+
+  const isUserSelectable = useCallback(
+    (user: Pick<UserSummary, 'id' | 'isBanned'>) =>
+      !user.isBanned && (currentAdminId === null || user.id !== currentAdminId),
+    [currentAdminId],
+  )
 
   // Debounce search input by 300ms
   useEffect(() => {
@@ -85,7 +130,7 @@ export default function UsersPage() {
   }, [debouncedSearch, statusFilter])
 
   // Load users list
-  const loadUsers = useCallback(async () => {
+  const loadUsers = useCallback(async (): Promise<UserSummary[] | null> => {
     setLoading(true)
     setError(null)
     try {
@@ -100,10 +145,13 @@ export default function UsersPage() {
         throw new Error(`Failed to load users: HTTP ${res.status}`)
       }
       const data = unwrapUsers(await res.json())
-      setUsers(data.users ?? [])
+      const nextUsers = data.users ?? []
+      setUsers(nextUsers)
       setTotal(data.total ?? 0)
+      return nextUsers
     } catch {
       setError('Unable to load users. Please check your connection.')
+      return null
     } finally {
       setLoading(false)
     }
@@ -112,6 +160,81 @@ export default function UsersPage() {
   useEffect(() => {
     void loadUsers()
   }, [loadUsers])
+
+  const selectableUsersOnPage = useMemo(
+    () => users.filter(isUserSelectable),
+    [users, isUserSelectable],
+  )
+
+  const selectedTargets = useMemo(() => {
+    const byId = new Map<string, UserSummary>()
+    for (const user of users) {
+      byId.set(user.id, user)
+    }
+    return selected
+      .map((id) => byId.get(id) ?? selectedUsersMap[id])
+      .filter((u): u is UserSummary => Boolean(u && isUserSelectable(u)))
+  }, [selected, selectedUsersMap, users, isUserSelectable])
+
+  const selectedOnPageCount = useMemo(
+    () => selectableUsersOnPage.filter((u) => selected.includes(u.id)).length,
+    [selectableUsersOnPage, selected],
+  )
+
+  const allOnPageSelected =
+    selectableUsersOnPage.length > 0 && selectedOnPageCount === selectableUsersOnPage.length
+  const someOnPageSelected =
+    selectedOnPageCount > 0 && selectedOnPageCount < selectableUsersOnPage.length
+
+  const toggleSelectUser = (user: UserSummary) => {
+    if (!isUserSelectable(user)) return
+    setSelected((prev) =>
+      prev.includes(user.id) ? prev.filter((id) => id !== user.id) : [...prev, user.id],
+    )
+    setSelectedUsersMap((prev) => {
+      if (user.id in prev) {
+        const next = { ...prev }
+        delete next[user.id]
+        return next
+      }
+      return { ...prev, [user.id]: user }
+    })
+  }
+
+  const handleToggleSelectAllOnPage = () => {
+    if (selectableUsersOnPage.length === 0) return
+    const pageIds = new Set(selectableUsersOnPage.map((u) => u.id))
+    if (allOnPageSelected) {
+      setSelected((prev) => prev.filter((id) => !pageIds.has(id)))
+      setSelectedUsersMap((prev) => {
+        const next = { ...prev }
+        for (const id of pageIds) {
+          delete next[id]
+        }
+        return next
+      })
+    } else {
+      setSelected((prev) => {
+        const merged = new Set(prev)
+        for (const u of selectableUsersOnPage) {
+          merged.add(u.id)
+        }
+        return Array.from(merged)
+      })
+      setSelectedUsersMap((prev) => {
+        const next = { ...prev }
+        for (const u of selectableUsersOnPage) {
+          next[u.id] = u
+        }
+        return next
+      })
+    }
+  }
+
+  const clearSelection = () => {
+    setSelected([])
+    setSelectedUsersMap({})
+  }
 
   // Load detailed record for user modal
   const loadUserDetails = useCallback(
@@ -147,37 +270,165 @@ export default function UsersPage() {
   }
 
   const handleOpenBan = (targetUser: { id: string; username?: string; email?: string }) => {
+    if (currentAdminId !== null && targetUser.id === currentAdminId) {
+      setError('You cannot ban your own account.')
+      return
+    }
+    const existingUser = users.find((u) => u.id === targetUser.id)
+    if (existingUser?.isBanned) {
+      setError('User is already banned.')
+      return
+    }
+
+    setBanBulkTargets([])
     setBanUserTarget({
       id: targetUser.id,
       username: targetUser.username,
       email: targetUser.email,
-      role: 'USER',
+      role: existingUser?.role ?? 'USER',
       isBanned: false,
-      createdAt: '',
+      createdAt: existingUser?.createdAt ?? '',
     })
     setBanError(null)
+    setBanProgress(null)
     setBanDialogOpen(true)
   }
 
+  const handleOpenBulkBan = () => {
+    const eligibleTargets = selectedTargets.filter(isUserSelectable)
+    if (eligibleTargets.length === 0) return
+
+    setBanUserTarget(null)
+    setBanBulkTargets(eligibleTargets)
+    setBanError(null)
+    setBanProgress(null)
+    setBanDialogOpen(true)
+  }
+
+  const banUserRequest = async (userId: string, reason: string): Promise<void> => {
+    const res = await api(`${API_BASE_URL}/admin/users/${userId}/ban`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    })
+    if (!res.ok) {
+      throw new Error(await extractBanErrorMessage(res))
+    }
+  }
+
   const handleBanSubmit = async (reason: string) => {
+    if (banBulkTargets.length > 0) {
+      const targets = banBulkTargets.filter(isUserSelectable)
+      if (targets.length === 0) {
+        setBanDialogOpen(false)
+        setBanBulkTargets([])
+        return
+      }
+
+      setBanning(true)
+      setBanError(null)
+      setBulkBanResults(null)
+      setSuccessMessage(null)
+      setBanProgress({ completed: 0, total: targets.length })
+
+      let completed = 0
+      try {
+        const settled = await mapWithConcurrency(
+          targets,
+          BULK_BAN_CONCURRENCY,
+          async (target) => {
+            try {
+              await banUserRequest(target.id, reason)
+              return target
+            } finally {
+              completed += 1
+              setBanProgress({ completed, total: targets.length })
+            }
+          },
+        )
+
+        const results: BulkBanUserResult[] = settled.map((outcome, index) => {
+          const target = targets[index]
+          if (outcome.status === 'fulfilled') {
+            return { user: target, status: 'succeeded' }
+          }
+          return {
+            user: target,
+            status: 'failed',
+            error:
+              outcome.reason instanceof Error
+                ? outcome.reason.message
+                : 'Failed to ban user.',
+          }
+        })
+
+        const succeededIds = new Set(
+          results.filter((r) => r.status === 'succeeded').map((r) => r.user.id),
+        )
+        const failedIds = results
+          .filter((r) => r.status === 'failed')
+          .map((r) => r.user.id)
+
+        // Refresh list from server after bulk execution
+        const refreshedUsers = await loadUsers()
+        const refreshedById = new Map((refreshedUsers ?? []).map((u) => [u.id, u]))
+
+        // Retain only failed users that remain selectable after refresh
+        const remainingSelectedIds = failedIds.filter((id) => {
+          const refreshed = refreshedById.get(id)
+          return refreshed ? isUserSelectable(refreshed) : true
+        })
+
+        setSelected(remainingSelectedIds)
+        setSelectedUsersMap((prev) => {
+          const next: Record<string, UserSummary> = {}
+          for (const id of remainingSelectedIds) {
+            const entry = refreshedById.get(id) ?? prev[id]
+            if (entry) next[id] = entry
+          }
+          return next
+        })
+
+        if (selectedUserId && succeededIds.has(selectedUserId)) {
+          void loadUserDetails(selectedUserId)
+        }
+
+        setBulkBanResults(results)
+        setBanDialogOpen(false)
+        setBanBulkTargets([])
+      } finally {
+        setBanning(false)
+        setBanProgress(null)
+      }
+      return
+    }
+
     if (!banUserTarget) return
+    if (!isUserSelectable(banUserTarget)) {
+      setBanError(
+        currentAdminId !== null && banUserTarget.id === currentAdminId
+          ? 'You cannot ban your own account.'
+          : 'User is already banned.',
+      )
+      return
+    }
+
     setBanning(true)
     setBanError(null)
     try {
-      const res = await api(`${API_BASE_URL}/admin/users/${banUserTarget.id}/ban`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason }),
-      })
-      if (!res.ok) {
-        const errorText = await res.text()
-        throw new Error(errorText || `Ban failed with status ${res.status}`)
-      }
+      await banUserRequest(banUserTarget.id, reason)
 
       // Update in-memory users list immediately
       setUsers((prev) =>
         prev.map((u) => (u.id === banUserTarget.id ? { ...u, isBanned: true } : u)),
       )
+      setSelected((prev) => prev.filter((id) => id !== banUserTarget.id))
+      setSelectedUsersMap((prev) => {
+        if (!(banUserTarget.id in prev)) return prev
+        const next = { ...prev }
+        delete next[banUserTarget.id]
+        return next
+      })
 
       // If detail modal is open for this user, refresh or update detail
       if (selectedUserId === banUserTarget.id) {
@@ -234,19 +485,87 @@ export default function UsersPage() {
   // Columns definition for DataTable
   const columns: Column<UserSummary>[] = [
     {
-      key: 'user',
-      header: 'User',
-      render: (user) => (
-        <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-cyan-500/15 font-semibold text-cyan-300 text-xs">
-            {(user.username?.[0] || user.email?.[0] || 'U').toUpperCase()}
-          </div>
-          <div>
-            <p className="font-semibold text-white">{user.username || '—'}</p>
-            <p className="text-xs text-slate-400">{user.email || 'No email'}</p>
-          </div>
+      key: 'select',
+      headerClassName: 'w-10',
+      className: 'w-10',
+      header: (
+        <div
+          className="flex items-center"
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            if (e.key === ' ' || e.key === 'Enter') e.stopPropagation()
+          }}
+        >
+          <input
+            ref={(el) => {
+              if (el) {
+                el.indeterminate = someOnPageSelected
+              }
+            }}
+            type="checkbox"
+            aria-label="Select all users on page"
+            checked={allOnPageSelected}
+            disabled={loading || selectableUsersOnPage.length === 0}
+            onChange={handleToggleSelectAllOnPage}
+            className="h-4 w-4 rounded border-white/20 bg-slate-900 text-cyan-500 focus:ring-cyan-400 disabled:cursor-not-allowed disabled:opacity-40"
+          />
         </div>
       ),
+      render: (user) => {
+        const isSelf = currentAdminId !== null && user.id === currentAdminId
+        const disabled = !isUserSelectable(user)
+        const displayName = user.username || user.email || user.id
+        return (
+          <div
+            className="flex items-center"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              if (e.key === ' ' || e.key === 'Enter') e.stopPropagation()
+            }}
+          >
+            <input
+              type="checkbox"
+              aria-label={`Select ${displayName}`}
+              checked={!disabled && selected.includes(user.id)}
+              disabled={disabled}
+              title={
+                isSelf
+                  ? 'You cannot select your own account'
+                  : user.isBanned
+                    ? 'User is already banned'
+                    : undefined
+              }
+              onChange={() => toggleSelectUser(user)}
+              className="h-4 w-4 rounded border-white/20 bg-slate-900 text-cyan-500 focus:ring-cyan-400 disabled:cursor-not-allowed disabled:opacity-40"
+            />
+          </div>
+        )
+      },
+    },
+    {
+      key: 'user',
+      header: 'User',
+      render: (user) => {
+        const isSelf = currentAdminId !== null && user.id === currentAdminId
+        return (
+          <div className="flex items-center gap-3">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-cyan-500/15 font-semibold text-cyan-300 text-xs">
+              {(user.username?.[0] || user.email?.[0] || 'U').toUpperCase()}
+            </div>
+            <div>
+              <div className="flex items-center gap-1.5">
+                <p className="font-semibold text-white">{user.username || '—'}</p>
+                {isSelf && (
+                  <span className="rounded border border-cyan-500/30 bg-cyan-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-300">
+                    You
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-400">{user.email || 'No email'}</p>
+            </div>
+          </div>
+        )
+      },
     },
     {
       key: 'wallet',
@@ -321,7 +640,13 @@ export default function UsersPage() {
             <button
               type="button"
               onClick={() => handleOpenBan(user)}
-              className="rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-xs font-semibold text-red-300 transition hover:bg-red-500/20"
+              disabled={currentAdminId !== null && user.id === currentAdminId}
+              title={
+                currentAdminId !== null && user.id === currentAdminId
+                  ? 'You cannot ban your own account'
+                  : undefined
+              }
+              className="rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-xs font-semibold text-red-300 transition hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-40"
             >
               Ban
             </button>
@@ -348,6 +673,35 @@ export default function UsersPage() {
             Search, inspect account profiles, examine Stellar wallets, and manage ban status.
           </p>
         </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {selectedTargets.length > 0 && (
+            <>
+              <span
+                className="rounded-full border border-white/10 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200"
+                aria-live="polite"
+              >
+                {selectedTargets.length} selected
+              </span>
+              <button
+                type="button"
+                onClick={clearSelection}
+                disabled={banning}
+                className="rounded-lg border border-white/10 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-700 disabled:opacity-50"
+              >
+                Clear
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={handleOpenBulkBan}
+            disabled={selectedTargets.length === 0 || banning}
+            className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Ban selected
+          </button>
+        </div>
       </header>
 
       {/* Notifications */}
@@ -368,6 +722,73 @@ export default function UsersPage() {
           {error}
         </div>
       )}
+
+      {bulkBanResults && bulkBanResults.length > 0 && (() => {
+        const succeededCount = bulkBanResults.filter((r) => r.status === 'succeeded').length
+        const failedCount = bulkBanResults.filter((r) => r.status === 'failed').length
+        const toneClasses =
+          failedCount === 0
+            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+            : succeededCount > 0
+              ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+              : 'border-red-500/30 bg-red-500/10 text-red-200'
+
+        const summaryHeading =
+          failedCount === 0
+            ? `Banned ${succeededCount} ${succeededCount === 1 ? 'user' : 'users'} successfully.`
+            : succeededCount > 0
+              ? `Bulk ban partially completed: ${succeededCount} succeeded, ${failedCount} failed.`
+              : `Bulk ban failed: 0 succeeded, ${failedCount} failed.`
+
+        return (
+          <div
+            role={failedCount > 0 ? 'alert' : 'status'}
+            aria-label="Bulk ban results"
+            className={`rounded-xl border p-4 text-xs ${toneClasses}`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <p className="font-semibold">{summaryHeading}</p>
+              <button
+                type="button"
+                onClick={() => setBulkBanResults(null)}
+                aria-label="Dismiss bulk ban results"
+                className="rounded p-0.5 text-current opacity-70 transition hover:opacity-100"
+              >
+                <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+            <ul className="mt-2.5 flex flex-col gap-1.5">
+              {bulkBanResults.map((result) => {
+                const name = result.user.username || result.user.email || result.user.id
+                return (
+                  <li
+                    key={result.user.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900/50 px-3 py-1.5"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium text-white">{name}</span>
+                      {result.status === 'failed' && result.error ? (
+                        <span className="text-red-300">— {result.error}</span>
+                      ) : null}
+                    </div>
+                    {result.status === 'succeeded' ? (
+                      <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                        Banned
+                      </span>
+                    ) : (
+                      <span className="rounded bg-red-500/20 px-2 py-0.5 text-[11px] font-semibold text-red-300">
+                        Failed
+                      </span>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        )
+      })()}
 
       {/* Filter and Search Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-slate-800/40 p-3">
@@ -405,6 +826,7 @@ export default function UsersPage() {
               onClick={() => {
                 setStatusFilter(status)
                 setPage(1)
+                clearSelection()
               }}
               className={`rounded-md px-3 py-1 font-medium capitalize transition ${
                 statusFilter === status
@@ -450,19 +872,24 @@ export default function UsersPage() {
         onBanClick={(u) => handleOpenBan(u)}
         onUnbanClick={(u) => handleUnban(u)}
         unbanning={unbanning}
+        disableBan={selectedUserId !== null && selectedUserId === currentAdminId}
       />
 
       {/* Ban User Dialog */}
       <BanUserDialog
         open={banDialogOpen}
         user={banUserTarget}
+        users={banBulkTargets}
         submitting={banning}
+        progress={banProgress}
         error={banError}
         onClose={() => {
           if (!banning) {
             setBanDialogOpen(false)
             setBanUserTarget(null)
+            setBanBulkTargets([])
             setBanError(null)
+            setBanProgress(null)
           }
         }}
         onSubmit={handleBanSubmit}

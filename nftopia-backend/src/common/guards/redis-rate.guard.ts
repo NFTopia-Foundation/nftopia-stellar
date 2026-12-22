@@ -47,12 +47,11 @@ export class RedisRateGuard implements CanActivate {
     const req = context.switchToHttp().getRequest<Request>();
     const res = context.switchToHttp().getResponse<Response>();
 
-    const ip =
-      (req.headers['x-forwarded-for'] as string) ||
-      req.ip ||
-      req.connection?.remoteAddress ||
-      'unknown';
-    const key = String(ip).split(',')[0].trim();
+    // req.ip (not the raw X-Forwarded-For header) so a client can't get a
+    // fresh bucket by rotating that header — Express only derives req.ip
+    // from X-Forwarded-For up to the hop count configured via `trust proxy`
+    // in main.ts, and falls back to the socket address beyond that (#810).
+    const key = req.ip || req.connection?.remoteAddress || 'unknown';
 
     try {
       const rlRes = await this.limiter.consume(key, 1);

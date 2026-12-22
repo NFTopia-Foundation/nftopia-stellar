@@ -163,10 +163,13 @@ export class AiUsageService implements AiChatRateLimitOverrideLookup {
   }
 
   /**
-   * Persists token usage for a completed /ai/chat call. Never throws —
-   * failures are logged so a usage-recording problem can't fail an
-   * otherwise-successful chat reply. Callers should not await this on the
-   * response path.
+   * Persists token usage for a completed /ai/chat call. One row per
+   * exchange — inputTokens/outputTokens/cache* are expected to already be
+   * summed across every tool-runner iteration of that exchange (#816),
+   * not just its final turn, since each iteration is a separately billed
+   * request. Never throws — failures are logged so a usage-recording
+   * problem can't fail an otherwise-successful chat reply. Callers should
+   * not await this on the response path.
    */
   async recordUsage(
     userId: string | null,
@@ -175,6 +178,8 @@ export class AiUsageService implements AiChatRateLimitOverrideLookup {
     outputTokens: number,
     toolSet = 'chat',
     cacheTokens: CacheTokenUsage = {},
+    cacheCreationInputTokens = 0,
+    cacheReadInputTokens = 0,
   ): Promise<void> {
     try {
       const cacheCreationInputTokens = Math.max(
@@ -209,6 +214,8 @@ export class AiUsageService implements AiChatRateLimitOverrideLookup {
           cacheCreationInputTokens,
           cacheReadInputTokens,
           totalTokens,
+          cacheCreationInputTokens,
+          cacheReadInputTokens,
           estimatedCostUsd: estimatedCostUsd.toFixed(6),
         }),
       );

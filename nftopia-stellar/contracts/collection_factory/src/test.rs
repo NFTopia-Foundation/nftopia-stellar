@@ -1,8 +1,8 @@
 use crate::collection::{NftCollection, NftCollectionClient};
 use crate::error::ContractError;
-use crate::factory::{CollectionFactory, CollectionFactoryClient};
+use crate::factory::{CollectionFactory, CollectionFactoryClient, MAX_COLLECTIONS_PAGE};
 use crate::storage::DataKey;
-use crate::types::CollectionConfig;
+use crate::types::{CollectionConfig, CollectionInfo};
 use soroban_sdk::TryFromVal;
 use soroban_sdk::testutils::Events;
 use soroban_sdk::{
@@ -807,11 +807,157 @@ fn test_get_collections_by_factory() {
 
     collection_client2.init(&admin, &factory_id.clone(), &config2);
 
-    // Note: get_collections_by_factory returns collections deployed by the factory
+    // Note: get_collections returns collections deployed by the factory.
     // Since we're not using the actual create_collection flow, this test is limited
     // In a real scenario, collections would be deployed via factory.create_collection
-    let collections = factory_client.get_collections_by_factory();
+    let collections = factory_client.get_collections(&0, &MAX_COLLECTIONS_PAGE);
     assert_eq!(collections.len(), 0); // No collections deployed through factory in this test
+}
+
+/// `get_collections_by_factory` (#803) is deprecated but must keep working
+/// for existing callers: a direct delegation to `get_collections` capped at
+/// the max page size.
+#[test]
+#[allow(deprecated)]
+fn test_get_collections_by_factory_still_delegates_to_get_collections() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let admin = Address::from_string(&String::from_str(
+        &env,
+        "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+    ));
+    let factory_id = env.register(CollectionFactory, ());
+    let factory_client = CollectionFactoryClient::new(&env, &factory_id);
+    factory_client.initialize(&admin, &admin);
+
+    with_fixture_collections(&env, &factory_id, &admin, 3);
+
+    let deprecated_result = factory_client.get_collections_by_factory();
+    let paginated_result = factory_client.get_collections(&0, &MAX_COLLECTIONS_PAGE);
+
+    assert_eq!(deprecated_result.len(), paginated_result.len());
+    for (address, info) in deprecated_result.iter().zip(paginated_result.iter()) {
+        assert_eq!(address, info.address);
+    }
+}
+
+// ─── Paginated collection listing (#803) ───────────────────────────────────
+
+/// Seeds `count` collections directly into factory storage, bypassing the
+/// real WASM-deploy flow in `create_collection` (which needs a compiled
+/// collection WASM registered under an allowed hash) — this test module
+/// only exercises `get_collections`' own paging, which only reads
+/// `CollectionCount`/`CollectionAddress`/`CollectionInfo`, so a direct seed
+/// is equivalent and far cheaper than a real deployment per fixture.
+fn with_fixture_collections(env: &Env, factory_id: &Address, admin: &Address, count: u32) {
+    env.as_contract(factory_id, || {
+        for i in 0..count {
+            let address = Address::generate(env);
+            let config = CollectionConfig {
+                name: String::from_str(env, "Fixture"),
+                symbol: String::from_str(env, "FIX"),
+                description: String::from_str(env, "Fixture collection"),
+                base_uri: String::from_str(env, "https://fixture.example/"),
+                max_supply: Some(1),
+                is_public_mint: true,
+                royalty_percentage: 0,
+                royalty_recipient: admin.clone(),
+            };
+            let info = CollectionInfo {
+                address: address.clone(),
+                creator: admin.clone(),
+                config,
+                created_at: 0,
+                total_tokens: 0,
+            };
+            env.storage()
+                .instance()
+                .set(&DataKey::CollectionAddress(i), &address);
+            env.storage()
+                .instance()
+                .set(&DataKey::CollectionInfo(i), &info);
+        }
+        env.storage()
+            .instance()
+            .set(&DataKey::CollectionCount, &count);
+    });
+}
+
+fn setup_paginated_factory(env: &Env, count: u32) -> (Address, CollectionFactoryClient<'_>) {
+    env.mock_all_auths();
+    let admin = Address::generate(env);
+    let factory_id = env.register(CollectionFactory, ());
+    let factory_client = CollectionFactoryClient::new(env, &factory_id);
+    factory_client.initialize(&admin, &admin);
+    with_fixture_collections(env, &factory_id, &admin, count);
+    (factory_id, factory_client)
+}
+
+#[test]
+fn test_get_collections_first_page() {
+    let env = Env::default();
+    let (_id, client) = setup_paginated_factory(&env, 5);
+
+    let page = client.get_collections(&0, &2);
+    assert_eq!(page.len(), 2);
+}
+
+#[test]
+fn test_get_collections_middle_page() {
+    let env = Env::default();
+    let (factory_id, client) = setup_paginated_factory(&env, 5);
+
+    let page = client.get_collections(&2, &2);
+    assert_eq!(page.len(), 2);
+
+    // The middle page starts right where the first page's addresses end.
+    let expected: Vec<Address> = env.as_contract(&factory_id, || {
+        let mut addrs = Vec::new(&env);
+        for i in 2..4u32 {
+            addrs.push_back(
+                env.storage()
+                    .instance()
+                    .get::<_, Address>(&DataKey::CollectionAddress(i))
+                    .unwrap(),
+            );
+        }
+        addrs
+    });
+    for (info, expected_address) in page.iter().zip(expected.iter()) {
+        assert_eq!(info.address, expected_address);
+    }
+}
+
+#[test]
+fn test_get_collections_final_partial_page() {
+    let env = Env::default();
+    let (_id, client) = setup_paginated_factory(&env, 5);
+
+    let page = client.get_collections(&4, &2);
+    assert_eq!(page.len(), 1);
+}
+
+#[test]
+fn test_get_collections_start_beyond_count_is_empty() {
+    let env = Env::default();
+    let (_id, client) = setup_paginated_factory(&env, 5);
+
+    assert!(client.get_collections(&5, &10).is_empty());
+    assert!(client.get_collections(&u32::MAX, &10).is_empty());
+}
+
+#[test]
+fn test_get_collections_clamps_the_limit_to_the_page_maximum() {
+    let env = Env::default();
+    let count = MAX_COLLECTIONS_PAGE + 5;
+    let (_id, client) = setup_paginated_factory(&env, count);
+
+    let first = client.get_collections(&0, &u32::MAX);
+    assert_eq!(first.len(), MAX_COLLECTIONS_PAGE);
+
+    let second = client.get_collections(&MAX_COLLECTIONS_PAGE, &u32::MAX);
+    assert_eq!(second.len(), 5);
 }
 
 // ─── create_collection admin/wasm-hash hardening (#737) ────────────────────

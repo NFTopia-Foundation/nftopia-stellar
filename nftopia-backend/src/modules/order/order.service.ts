@@ -104,14 +104,38 @@ export class OrderService {
     return this.toOrderInterface(saved);
   }
 
+  /**
+   * `id` is the on-chain bundle id, stored as the matching Order's
+   * transactionHash (#808). `buyerId` is the authenticated caller's own
+   * user id, verified against that order's buyerId before anything is
+   * sent to the chain; `buyerAddress` is their linked wallet, since the
+   * contract call needs a Stellar address rather than a DB user id.
+   */
   async executeBundle(
     id: string,
-    buyer: string,
+    buyerId: string,
+    buyerAddress: string | undefined,
     amount?: string,
   ): Promise<{ success: boolean }> {
+    const order = await this.orderRepository.findOne({
+      where: { transactionHash: id },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+    if (order.buyerId !== buyerId) {
+      throw new ForbiddenException(
+        'Only the buyer on this order can execute it',
+      );
+    }
+    if (!buyerAddress) {
+      throw new BadRequestException('No wallet linked to this account');
+    }
     try {
-      this.logger.log(`Executing bundle ${id} for buyer ${buyer}`);
-      await this.settlementClient.executeBundle(Number(id), buyer, amount);
+      this.logger.log(`Executing bundle ${id} for buyer ${buyerId}`);
+      await this.settlementClient.executeBundle(
+        Number(id),
+        buyerAddress,
+        amount,
+      );
       this.logger.log(`Bundle ${id} executed successfully`);
       return { success: true };
     } catch (error: unknown) {
@@ -131,13 +155,30 @@ export class OrderService {
     }
   }
 
+  /**
+   * Same ownership model as executeBundle() above, but against the
+   * order's sellerId (#808).
+   */
   async cancelBundle(
     id: string,
-    seller: string,
+    sellerId: string,
+    sellerAddress: string | undefined,
   ): Promise<{ success: boolean }> {
+    const order = await this.orderRepository.findOne({
+      where: { transactionHash: id },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+    if (order.sellerId !== sellerId) {
+      throw new ForbiddenException(
+        'Only the seller on this order can cancel it',
+      );
+    }
+    if (!sellerAddress) {
+      throw new BadRequestException('No wallet linked to this account');
+    }
     try {
-      this.logger.log(`Cancelling bundle ${id} for seller ${seller}`);
-      await this.settlementClient.cancelBundle(Number(id), seller);
+      this.logger.log(`Cancelling bundle ${id} for seller ${sellerId}`);
+      await this.settlementClient.cancelBundle(Number(id), sellerAddress);
       this.logger.log(`Bundle ${id} cancelled successfully`);
       return { success: true };
     } catch (error: unknown) {

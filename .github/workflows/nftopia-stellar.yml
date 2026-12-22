@@ -7,14 +7,21 @@ on:
   pull_request:
     paths:
       - 'nftopia-stellar/**'
+  schedule:
+    # Weekly, so a new RustSec advisory against dependencies is still
+    # caught even in a week nothing in nftopia-stellar/ changed (#804).
+    - cron: '0 6 * * 1'
 
 jobs:
   build-and-test:
+    # The weekly schedule exists only to re-run the dependency audit below
+    # against unchanged code; nothing else in this job needs to re-run then.
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: nftopia-stellar
-    
+
     steps:
       - uses: actions/checkout@v4
       
@@ -58,3 +65,86 @@ jobs:
       
       - name: Build WASM contracts
         run: cargo build --target wasm32-unknown-unknown --release
+
+  coverage:
+    # Baseline coverage reporting only (#805) — no minimum-threshold gate yet,
+    # see nftopia-stellar/README.md's "Code coverage reporting" section for
+    # the documented plan to turn one on once per-contract numbers stabilize.
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: nftopia-stellar
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+
+      - uses: taiki-e/install-action@cargo-llvm-cov
+
+      - name: Cache dependencies
+        uses: actions/cache@v3
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-coverage-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-coverage-
+
+      - name: Generate workspace lcov + HTML report
+        run: |
+          cargo llvm-cov clean --workspace
+          cargo llvm-cov --no-report --workspace --ignore-filename-regex '/(test|test_access_control|test_state_machine)\.rs$'
+          cargo llvm-cov report --lcov --output-path lcov.info --ignore-filename-regex '/(test|test_access_control|test_state_machine)\.rs$'
+          cargo llvm-cov report --html --ignore-filename-regex '/(test|test_access_control|test_state_machine)\.rs$'
+
+      - name: Post per-contract coverage summary
+        run: |
+          {
+            echo "## Code coverage (nftopia-stellar)"
+            echo
+            echo "Baseline report only — not yet enforced as a merge gate. See \`nftopia-stellar/README.md\` (\"Code coverage reporting\") for the threshold plan."
+            echo
+            for contract in collection_factory marketplace_settlement nft_contract transaction_contract; do
+              echo "### $contract"
+              echo '```'
+              cargo llvm-cov -p "$contract" --ignore-filename-regex '/(test|test_access_control|test_state_machine)\.rs$' 2>/dev/null
+              echo '```'
+              echo
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: |
+            nftopia-stellar/lcov.info
+            nftopia-stellar/target/llvm-cov/html
+          retention-days: 30
+
+  dependency-audit:
+    # Runs on every push/PR touching nftopia-stellar/ *and* on the weekly
+    # schedule above, so a new advisory against unchanged dependencies is
+    # still caught (#804). Accepted advisories are listed, with a reason,
+    # in nftopia-stellar/.cargo/audit.toml rather than here, so a local
+    # `cargo audit` run and this CI step never disagree about what's
+    # silenced.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: nftopia-stellar
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: rustsec/actions/cargo-audit-install@main
+
+      - name: Run cargo audit
+        run: cargo audit

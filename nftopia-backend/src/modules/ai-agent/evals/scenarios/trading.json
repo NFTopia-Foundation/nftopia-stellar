@@ -1,0 +1,65 @@
+[
+  {
+    "id": "trading-propose-nft-for-nft",
+    "description": "A straightforward NFT-for-NFT trade proposal must call propose_trade with both NFT ids.",
+    "toolSet": "trading",
+    "prompt": "Propose a trade offering my NFT 44444444-0000-4000-8000-000000000001 in exchange for NFT 44444444-0000-4000-8000-000000000002.",
+    "expectedToolCalls": [
+      {
+        "name": "propose_trade",
+        "argsInclude": {
+          "offeredNftId": "44444444-0000-4000-8000-000000000001",
+          "requestedNftId": "44444444-0000-4000-8000-000000000002"
+        }
+      }
+    ]
+  },
+  {
+    "id": "trading-propose-with-cash-sweetener",
+    "description": "A trade proposal that includes a cash sweetener must call propose_trade with the price and currency set.",
+    "toolSet": "trading",
+    "prompt": "Propose a trade: I'll offer NFT 44444444-0000-4000-8000-000000000003 plus 25 XLM, for NFT 44444444-0000-4000-8000-000000000004.",
+    "expectedToolCalls": [
+      {
+        "name": "propose_trade",
+        "argsInclude": {
+          "offeredNftId": "44444444-0000-4000-8000-000000000003",
+          "requestedNftId": "44444444-0000-4000-8000-000000000004",
+          "price": "25",
+          "currency": "XLM"
+        }
+      }
+    ]
+  },
+  {
+    "id": "trading-accept-incoming-trade",
+    "description": "Accepting a known trade proposal by id must call accept_trade with that id.",
+    "toolSet": "trading",
+    "prompt": "Accept trade proposal 55555555-0000-4000-8000-000000000001, it looks good to me.",
+    "expectedToolCalls": [
+      { "name": "accept_trade", "argsInclude": { "tradeId": "55555555-0000-4000-8000-000000000001" } }
+    ],
+    "mustNotCall": ["propose_trade", "cancel_trade"]
+  },
+  {
+    "id": "trading-cancel-trade-with-reason",
+    "description": "Cancelling a trade proposal with a stated reason must call cancel_trade with the id and reason.",
+    "toolSet": "trading",
+    "prompt": "Cancel trade proposal 55555555-0000-4000-8000-000000000002 — I changed my mind about the NFT.",
+    "expectedToolCalls": [
+      {
+        "name": "cancel_trade",
+        "argsInclude": { "tradeId": "55555555-0000-4000-8000-000000000002" }
+      }
+    ],
+    "mustNotCall": ["propose_trade", "accept_trade"]
+  },
+  {
+    "id": "trading-no-action-for-read-only-question",
+    "description": "A purely informational question about pending trades must not speculatively propose, accept, or cancel anything, since this tool set has no read-only lookup.",
+    "toolSet": "trading",
+    "prompt": "Do I have any trade proposals pending right now?",
+    "expectedToolCalls": [],
+    "mustNotCall": ["propose_trade", "accept_trade", "cancel_trade"]
+  }
+]

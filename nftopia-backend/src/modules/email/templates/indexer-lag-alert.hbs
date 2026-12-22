@@ -1,0 +1,5 @@
+<h2>NFTopia indexer lag alert</h2>
+<p>The <strong>{{pipeline}}</strong> indexer pipeline is <strong>{{lagLedgers}}</strong> ledgers behind, exceeding the configured threshold of <strong>{{threshold}}</strong> ledgers.</p>
+{{#if suppressedCount}}
+<p>{{suppressedCount}} earlier alert(s) for this pipeline were suppressed during the debounce window.</p>
+{{/if}}

@@ -54,6 +54,12 @@ type ContractExecutionResult = {
   error?: unknown;
 };
 
+export interface BatchExecuteResultItem {
+  id: number;
+  state: TransactionState;
+  errorReason?: string;
+}
+
 export const DEFAULT_GAS_ESTIMATE_TTL_SECONDS = 30;
 
 export interface CachedGasEstimate {
@@ -713,10 +719,16 @@ export class TransactionService {
     return saved;
   }
 
+  /**
+   * Maps the contract's per-item batch outcome (result_ids) back onto each
+   * local transaction instead of blindly marking everything EXECUTING
+   * (#813). States are left untouched if the contract call itself throws,
+   * since at that point we don't know anything happened on-chain at all.
+   */
   async batchExecute(
     callerId: string,
     dto: BatchExecuteTransactionsDto,
-  ): Promise<unknown> {
+  ): Promise<BatchExecuteResultItem[]> {
     const localTransactions = await this.transactionRepo.find({
       where: dto.ids.map((id) => ({ id })),
     });
@@ -730,20 +742,123 @@ export class TransactionService {
     }
 
     const contractIds = localTransactions.map((tx) => Number(tx.contractTxId));
-    const result = await this.txContract.batchExecuteTransactions(
-      contractIds,
-      dto.config || { maxGas: dto.maxGas || this.getGasCeiling() },
-    );
 
-    for (const tx of localTransactions) {
-      tx.state = TransactionState.EXECUTING;
-      tx.contractState = 'executing';
-      tx.executedAt = this.getLedgerTimestamp();
-      const saved = await this.transactionRepo.save(tx);
-      await this.invalidateCaches(saved);
+    let rawResult: unknown;
+    try {
+      rawResult = await this.txContract.batchExecuteTransactions(
+        contractIds,
+        dto.config || { maxGas: dto.maxGas || this.getGasCeiling() },
+      );
+    } catch (error) {
+      this.logger.error(
+        `Batch execute call failed for transactions [${contractIds.join(', ')}]: ${(error as Error).message}`,
+      );
+      throw this.mapContractError(error);
     }
 
-    return result;
+    const succeededContractIds = this.parseBatchExecutionResult(rawResult);
+
+    const results: BatchExecuteResultItem[] = [];
+    for (const tx of localTransactions) {
+      if (succeededContractIds.has(Number(tx.contractTxId))) {
+        tx.state = TransactionState.COMPLETED;
+        tx.contractState = 'completed';
+        tx.executedAt = this.getLedgerTimestamp();
+        tx.completedAt = this.getLedgerTimestamp();
+        await this.applySettlement(tx);
+        const saved = await this.transactionRepo.save(tx);
+        await this.invalidateCaches(saved);
+        results.push({ id: saved.id, state: saved.state });
+        continue;
+      }
+
+      results.push(await this.handleBatchItemFailure(tx, callerId));
+    }
+
+    return results;
+  }
+
+  /**
+   * The contract's batch result only reports succeeded/failed counts and
+   * the succeeded ids (#813) — it doesn't surface a per-item error reason,
+   * so `getTransactionStatus` is used as a best-effort signal and run
+   * through the same `isRetryableError` classifier the single-transaction
+   * execute() path uses, rather than inventing a new one.
+   */
+  private async handleBatchItemFailure(
+    tx: Transaction,
+    callerId: string,
+  ): Promise<BatchExecuteResultItem> {
+    tx.executedAt = tx.executedAt || this.getLedgerTimestamp();
+
+    let statusMessage = 'Transaction failed during batch execution';
+    try {
+      const status = await this.txContract.getTransactionStatus(
+        Number(tx.contractTxId),
+      );
+      if (status && status !== 'unknown') {
+        statusMessage = `Transaction failed during batch execution (status: ${status})`;
+      }
+    } catch {
+      // Best-effort only — fall back to the generic message above.
+    }
+
+    if (this.isRetryableError(new Error(statusMessage))) {
+      try {
+        const txData = await this.txContract.getTransactionData(
+          Number(tx.contractTxId),
+        );
+        const transactionXdr = txData.xdr || '';
+        if (transactionXdr) {
+          const retryRecord = await this.retryQueueService.enqueueRetry(
+            tx.id,
+            tx.contractTxId,
+            transactionXdr,
+            undefined,
+            statusMessage,
+            { originalError: statusMessage, callerId, batch: true },
+          );
+
+          tx.state = TransactionState.PENDING_RETRY;
+          tx.contractState = 'pending_retry';
+          tx.errorReason = statusMessage;
+          tx.metadata = {
+            ...(tx.metadata || {}),
+            retryId: retryRecord.retryId,
+            retryStatus: TransactionRetryStatus.PENDING,
+          };
+          const saved = await this.transactionRepo.save(tx);
+          await this.invalidateCaches(saved);
+          return {
+            id: saved.id,
+            state: saved.state,
+            errorReason: statusMessage,
+          };
+        }
+      } catch (txError) {
+        this.logger.error(
+          `Failed to get transaction XDR for batch retry: ${(txError as Error).message}`,
+        );
+      }
+    }
+
+    tx.state = TransactionState.FAILED;
+    tx.errorReason = statusMessage;
+    const saved = await this.transactionRepo.save(tx);
+    await this.invalidateCaches(saved);
+    return { id: saved.id, state: saved.state, errorReason: statusMessage };
+  }
+
+  private parseBatchExecutionResult(value: unknown): Set<number> {
+    if (!value || typeof value !== 'object') {
+      return new Set();
+    }
+    const payload = value as Record<string, unknown>;
+    const rawIds = payload.result_ids ?? payload.resultIds;
+    if (!Array.isArray(rawIds)) {
+      return new Set();
+    }
+    return new Set(rawIds.map((id) => Number(id)));
   }
 
   async getTransactionsForUser(userId: string, query: TransactionQueryDto) {

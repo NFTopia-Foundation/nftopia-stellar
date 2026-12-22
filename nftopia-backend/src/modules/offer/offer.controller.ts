@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import { OfferService } from './offer.service';
 import { CreateOfferDto } from './dto/create-offer.dto';
+import { CounterOfferDto } from './dto/counter-offer.dto';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import type { Request as ExpressRequest } from 'express';
 
@@ -67,6 +68,36 @@ export class OfferController {
   async cancelOffer(@Param('id') id: string, @Req() req: AuthReq) {
     const bidderId = req.user?.userId as string;
     return this.offerService.cancel(id, bidderId);
+  }
+
+  /**
+   * POST /marketplace/offers/:id/counter
+   * Owner proposes a different price on a pending offer (authenticated –
+   * must be the NFT owner). Creates a new linked offer addressed to the
+   * original bidder.
+   */
+  @UseGuards(JwtAuthGuard)
+  @Post('offers/:id/counter')
+  async counterOffer(
+    @Param('id') id: string,
+    @Body() dto: CounterOfferDto,
+    @Req() req: AuthReq,
+  ) {
+    const ownerId = req.user?.userId as string;
+    return this.offerService.counter(id, ownerId, dto);
+  }
+
+  /**
+   * PUT /marketplace/offers/:id/decline
+   * Decline a pending offer outright (authenticated – must be the NFT
+   * owner). On a counter-offer, this is the original bidder declining it.
+   */
+  @UseGuards(JwtAuthGuard)
+  @Put('offers/:id/decline')
+  @HttpCode(HttpStatus.OK)
+  async declineOffer(@Param('id') id: string, @Req() req: AuthReq) {
+    const ownerId = req.user?.userId as string;
+    return this.offerService.decline(id, ownerId);
   }
 
   /**

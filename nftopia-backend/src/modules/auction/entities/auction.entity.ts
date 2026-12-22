@@ -21,7 +21,7 @@ export class Auction {
   @Column()
   nftTokenId: string;
 
-  @Column({ nullable: true })
+  @Column({ type: 'uuid', nullable: true })
   sellerId?: string | null;
 
   @ManyToOne(() => User, { eager: true, nullable: true })

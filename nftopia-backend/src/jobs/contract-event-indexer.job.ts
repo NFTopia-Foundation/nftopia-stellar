@@ -6,10 +6,15 @@ import { MarketplaceSettlementClient } from '../modules/stellar/marketplace-sett
 import { SystemSettings } from './system-settings.entity';
 import { ContractEvent } from './entities/contract-event.entity';
 import { ContractEventDlq } from './entities/contract-event-dlq.entity';
+import { PrometheusService } from '../common/metrics/prometheus';
+import { IndexerLagAlertService } from './indexer-lag-alert.service';
 
 /** SystemSettings key used to persist the contract-event cursor. */
 export const LAST_CONTRACT_EVENT_LEDGER_KEY =
   'last_contract_event_indexed_ledger';
+
+/** Prometheus `pipeline` label for this job (#811). */
+export const CONTRACT_EVENT_PIPELINE = 'contract_event';
 
 @Injectable()
 export class ContractEventIndexerJob {
@@ -22,6 +27,8 @@ export class ContractEventIndexerJob {
     @InjectRepository(ContractEvent)
     private readonly eventRepo: Repository<ContractEvent>,
     private readonly dataSource: DataSource,
+    private readonly prometheus: PrometheusService,
+    private readonly lagAlert: IndexerLagAlertService,
   ) {}
 
   // Runs every minute
@@ -43,6 +50,10 @@ export class ContractEventIndexerJob {
         `Failed to fetch events from ledger ${fromLedger}. Cursor NOT advanced.`,
         err instanceof Error ? err.stack : err,
       );
+      this.prometheus.incrementIndexerRun(
+        CONTRACT_EVENT_PIPELINE,
+        'fetch_error',
+      );
       return;
     }
 
@@ -53,10 +64,26 @@ export class ContractEventIndexerJob {
         `Failed to persist ${events.length} event(s). Cursor NOT advanced.`,
         err instanceof Error ? err.stack : err,
       );
+      this.prometheus.incrementIndexerRun(
+        CONTRACT_EVENT_PIPELINE,
+        'process_error',
+      );
       return;
     }
 
     await this.advanceCursor(latestLedger);
+    this.prometheus.incrementIndexerRun(CONTRACT_EVENT_PIPELINE, 'success');
+
+    const cursorLedger = await this.loadCursor();
+    this.prometheus.setIndexerLedgers(
+      CONTRACT_EVENT_PIPELINE,
+      latestLedger,
+      cursorLedger,
+    );
+    await this.lagAlert.checkLag(
+      CONTRACT_EVENT_PIPELINE,
+      Math.max(0, latestLedger - cursorLedger),
+    );
 
     this.logger.log(
       `Contract event indexing completed. ` +

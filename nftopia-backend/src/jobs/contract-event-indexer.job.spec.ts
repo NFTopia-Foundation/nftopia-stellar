@@ -8,6 +8,8 @@ import {
 import { SystemSettings } from './system-settings.entity';
 import { ContractEvent } from './entities/contract-event.entity';
 import { MarketplaceSettlementClient } from '../modules/stellar/marketplace-settlement.client';
+import { PrometheusService } from '../common/metrics/prometheus';
+import { IndexerLagAlertService } from './indexer-lag-alert.service';
 
 describe('ContractEventIndexerJob', () => {
   let job: ContractEventIndexerJob;
@@ -15,6 +17,11 @@ describe('ContractEventIndexerJob', () => {
     Pick<Repository<SystemSettings>, 'findOne' | 'save'>
   >;
   let settlementClient: { getEventsSince: jest.Mock };
+  let prometheus: {
+    incrementIndexerRun: jest.Mock;
+    setIndexerLedgers: jest.Mock;
+  };
+  let lagAlert: { checkLag: jest.Mock };
 
   beforeEach(async () => {
     settingsRepo = {
@@ -24,6 +31,15 @@ describe('ContractEventIndexerJob', () => {
 
     settlementClient = {
       getEventsSince: jest.fn(),
+    };
+
+    prometheus = {
+      incrementIndexerRun: jest.fn(),
+      setIndexerLedgers: jest.fn(),
+    };
+
+    lagAlert = {
+      checkLag: jest.fn().mockResolvedValue(undefined),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -44,6 +60,14 @@ describe('ContractEventIndexerJob', () => {
         {
           provide: MarketplaceSettlementClient,
           useValue: settlementClient,
+        },
+        {
+          provide: PrometheusService,
+          useValue: prometheus,
+        },
+        {
+          provide: IndexerLagAlertService,
+          useValue: lagAlert,
         },
       ],
     }).compile();
@@ -192,6 +216,56 @@ describe('ContractEventIndexerJob', () => {
       await job.handleIndexing();
 
       expect(settingsRepo.save).not.toHaveBeenCalled();
+    });
+  });
+
+  // Indexer lag metrics + alerting (#811)
+
+  describe('lag metrics and alerting', () => {
+    it('reports success, sets the lag gauges, and checks the alert threshold', async () => {
+      settingsRepo.findOne
+        .mockResolvedValueOnce(null) // loadCursor at the start of handleIndexing
+        .mockResolvedValueOnce({
+          key: LAST_CONTRACT_EVENT_LEDGER_KEY,
+          value: '0',
+        }) // loadCursor inside advanceCursor
+        .mockResolvedValueOnce({
+          key: LAST_CONTRACT_EVENT_LEDGER_KEY,
+          value: '100',
+        }); // loadCursor after advanceCursor, to compute the gauges
+      settlementClient.getEventsSince.mockResolvedValue({
+        events: [],
+        latestLedger: 100,
+      });
+
+      await job.handleIndexing();
+
+      expect(prometheus.incrementIndexerRun).toHaveBeenCalledWith(
+        'contract_event',
+        'success',
+      );
+      expect(prometheus.setIndexerLedgers).toHaveBeenCalledWith(
+        'contract_event',
+        100,
+        100,
+      );
+      expect(lagAlert.checkLag).toHaveBeenCalledWith('contract_event', 0);
+    });
+
+    it('records a fetch_error outcome and skips the lag gauges/alert', async () => {
+      settingsRepo.findOne.mockResolvedValue(null);
+      settlementClient.getEventsSince.mockRejectedValue(
+        new Error('RPC timeout'),
+      );
+
+      await job.handleIndexing();
+
+      expect(prometheus.incrementIndexerRun).toHaveBeenCalledWith(
+        'contract_event',
+        'fetch_error',
+      );
+      expect(prometheus.setIndexerLedgers).not.toHaveBeenCalled();
+      expect(lagAlert.checkLag).not.toHaveBeenCalled();
     });
   });
 });
