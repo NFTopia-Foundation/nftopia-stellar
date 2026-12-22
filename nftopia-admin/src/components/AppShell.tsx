@@ -1,9 +1,14 @@
 import { useState, type ReactNode } from 'react'
-import { NavLink, Outlet } from 'react-router-dom'
+import { Link, NavLink, Outlet } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '../auth/useAuth'
 import { LocaleSwitcher } from './LocaleSwitcher'
 import { canManageDlq } from '../dlq/access'
+import {
+  canViewModerationSummary,
+  formatBadgeCount,
+} from '../moderation/moderationSummary'
+import { useModerationSummary } from '../moderation/useModerationSummary'
 
 // ---------------------------------------------------------------------------
 // Icon components (inline SVG, no external icon lib required)
@@ -221,9 +226,10 @@ const NAV_ITEMS: NavItem[] = [
 
 interface SidebarContentProps {
   onNavClick?: () => void
+  pendingFlags?: number
 }
 
-function SidebarContent({ onNavClick }: SidebarContentProps) {
+function SidebarContent({ onNavClick, pendingFlags = 0 }: SidebarContentProps) {
   const { t } = useTranslation()
   const { state } = useAuth()
   const role = state.status === 'authenticated' ? state.user.role : undefined
@@ -256,7 +262,15 @@ function SidebarContent({ onNavClick }: SidebarContentProps) {
             <li key={to}>
               <NavLink to={to} className={navLinkClass} onClick={onNavClick}>
                 {icon}
-                <span>{t(labelKey)}</span>
+                <span className="flex-1 truncate">{t(labelKey)}</span>
+                {to === '/content-flags' && pendingFlags > 0 ? (
+                  <span className="ml-auto rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-amber-300">
+                    <span aria-hidden="true">{formatBadgeCount(pendingFlags)}</span>
+                    <span className="sr-only">
+                      {t('moderationAlert.pendingBadge', { count: pendingFlags })}
+                    </span>
+                  </span>
+                ) : null}
               </NavLink>
             </li>
           ))}
@@ -288,6 +302,16 @@ export function AppShell() {
   const { t } = useTranslation()
   const { state, store } = useAuth()
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const role = state.status === 'authenticated' ? state.user.role : undefined
+  const sessionKey =
+    state.status === 'authenticated' ? `${state.user.id}:${state.token}` : null
+  const moderation = useModerationSummary({
+    store,
+    enabled: state.status === 'authenticated' && canViewModerationSummary(role),
+    sessionKey,
+  })
+  const pendingFlags = moderation.summary?.pendingFlags ?? 0
+  const showBacklogBanner = moderation.backlog.isOverThreshold && !moderation.isDismissed
 
   // Derive display name from auth state
   const displayName =
@@ -304,7 +328,7 @@ export function AppShell() {
         aria-label="Sidebar"
         className="hidden md:flex w-60 shrink-0 flex-col border-r border-white/10 bg-slate-900/80"
       >
-        <SidebarContent />
+        <SidebarContent pendingFlags={pendingFlags} />
       </aside>
 
       {/* ------------------------------------------------------------------ */}
@@ -323,7 +347,10 @@ export function AppShell() {
             aria-label="Sidebar"
             className="relative z-50 w-60 shrink-0 bg-slate-900 border-r border-white/10 flex flex-col"
           >
-            <SidebarContent onNavClick={() => setSidebarOpen(false)} />
+            <SidebarContent
+              pendingFlags={pendingFlags}
+              onNavClick={() => setSidebarOpen(false)}
+            />
           </aside>
         </div>
       )}
@@ -378,6 +405,43 @@ export function AppShell() {
             </div>
           ) : null}
         </header>
+
+        {/* AI moderation backlog alert banner */}
+        {showBacklogBanner && moderation.summary ? (
+          <div
+            role="alert"
+            className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-sm text-amber-100"
+          >
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="font-semibold text-amber-300">
+                {t('moderationAlert.title')}
+              </span>
+              <span className="text-amber-100/90 tabular-nums">
+                {t('moderationAlert.summary', {
+                  pending: moderation.summary.pendingFlags,
+                  waiting: moderation.summary.queueWaiting,
+                  failed: moderation.summary.queueFailed,
+                })}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Link
+                to="/content-flags"
+                className="rounded-md bg-amber-500/20 px-2.5 py-1 text-xs font-medium text-amber-200 transition hover:bg-amber-500/30"
+              >
+                {t('moderationAlert.viewQueue')}
+              </Link>
+              <button
+                type="button"
+                aria-label={t('moderationAlert.dismiss')}
+                onClick={moderation.dismiss}
+                className="rounded-md p-1 text-amber-200/80 transition hover:bg-white/10 hover:text-amber-100"
+              >
+                <CloseIcon />
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {/* Scrollable page content */}
         <main

@@ -379,5 +379,12 @@
       "ban": "Bloquear",
       "unban": "Desbloquear"
     }
+  },
+  "moderationAlert": {
+    "title": "Alerta de acumulación de moderación IA",
+    "summary": "{{pending}} pendientes · {{waiting}} en espera · {{failed}} fallidos",
+    "pendingBadge": "{{count}} banderas pendientes",
+    "viewQueue": "Revisar cola",
+    "dismiss": "Descartar alerta de moderación"
   }
 }

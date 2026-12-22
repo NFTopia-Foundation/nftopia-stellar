@@ -116,6 +116,17 @@ export class ContentFlagService {
     return { flags, total };
   }
 
+  /**
+   * Returns the count of pending content flags using the `(status, createdAt)`
+   * composite index without loading flag rows into memory.
+   *
+   * Time Complexity: O(log n + k) index scan (n = total flags, k = pending flags)
+   * Space Complexity: O(1)
+   */
+  async countPendingFlags(): Promise<number> {
+    return this.contentFlagRepo.count({ where: { status: 'pending' } });
+  }
+
   async resolveFlag(
     id: string,
     input: ResolveContentFlagInput,
