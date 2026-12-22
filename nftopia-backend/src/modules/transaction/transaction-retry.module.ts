@@ -8,6 +8,8 @@ import { TransactionRetryController } from './transaction-retry.controller';
 import { Transaction } from './entities/transaction.entity';
 import { StellarModule } from '../stellar/stellar.module';
 import { DistributedLockService } from '../../common/locks/distributed-lock.service';
+import { EmailModule } from '../email/email.module';
+import { TransactionDlqAlertService } from './transaction-dlq-alert.service';
 
 /**
  * Module for transaction retry functionality
@@ -29,11 +31,13 @@ import { DistributedLockService } from '../../common/locks/distributed-lock.serv
       },
     }),
     StellarModule,
+    EmailModule,
   ],
   controllers: [TransactionRetryController],
   providers: [
     TransactionRetryQueueService,
     TransactionRetryWorker,
+    TransactionDlqAlertService,
     DistributedLockService,
   ],
   exports: [TransactionRetryQueueService],

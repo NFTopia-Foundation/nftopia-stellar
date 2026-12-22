@@ -1,0 +1,5 @@
+<h2>NFTopia transaction-retry DLQ alert</h2>
+<p>The transaction-retry dead-letter queue (DLQ) currently holds <strong>{{dlqSize}}</strong> failed settlement(s) (active queue size: <strong>{{queueSize}}</strong>), exceeding the configured threshold of <strong>{{threshold}}</strong>.</p>
+{{#if suppressedCount}}
+<p>{{suppressedCount}} earlier alert(s) were suppressed during the debounce window.</p>
+{{/if}}
