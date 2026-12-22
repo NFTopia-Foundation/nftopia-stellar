@@ -59,6 +59,10 @@ const nextConfig = {
   // The monorepo root has its own package-lock.json, which makes Next guess
   // the wrong workspace root for output file tracing. Pin it to this app.
   outputFileTracingRoot: __dirname,
+  // Next 16's dev server blocks dev resources (/_next/* chunks, HMR) for any
+  // origin other than localhost. The Playwright e2e suite (playwright.config.ts)
+  // browses 127.0.0.1, so allow it; this has no effect on production builds.
+  allowedDevOrigins: ["127.0.0.1"],
   // `swcMinify` was removed: SWC minification is always on since Next 15.
   // `experimental.forceSwcTransforms` was removed: it only existed to keep
   // Next on SWC while a Jest-only babel.config.js sat at the project root.
@@ -75,6 +79,10 @@ const nextConfig = {
     // Every `quality` value passed to next/image must be listed here
     // (Next 16 rejects others). Keep in sync with lib/constants/imageDefaults.ts.
     qualities: [75, 85, 90],
+    // Next 16 refuses to optimize images served from loopback/private IPs
+    // (SSRF hardening). Local development serves uploads from the backend on
+    // localhost, so allow it outside production only.
+    dangerouslyAllowLocalIP: process.env.NODE_ENV !== "production",
   },
   async headers() {
     return [
