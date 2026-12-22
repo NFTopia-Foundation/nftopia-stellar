@@ -1,3 +1,4 @@
+import type { Viewport } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
 import ApolloWrapper from "@/lib/graphql/apollo-wrapper";
@@ -29,7 +30,6 @@ export const metadata = {
   title: 'NFTopia - NFT Marketplace',
   description: 'Discover, collect, and trade unique NFTs on the most innovative blockchain marketplace',
   manifest: '/manifest.json',
-  themeColor: '#181359',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
@@ -59,6 +59,11 @@ export const metadata = {
     description: 'Discover, collect, and trade unique NFTs on the most innovative blockchain marketplace',
     images: ['/nftopia-03.png'],
   },
+};
+
+// `themeColor` moved out of `metadata` into the `viewport` export in Next 14.
+export const viewport: Viewport = {
+  themeColor: '#181359',
 };
 
 export default function RootLayout({
