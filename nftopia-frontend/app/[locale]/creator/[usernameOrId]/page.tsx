@@ -6,10 +6,10 @@ const GRAPHQL_URL =
   process.env.NEXT_PUBLIC_GRAPHQL_URL || "http://localhost:3001/graphql";
 
 type PageProps = {
-  params: {
+  params: Promise<{
     locale: string;
     usernameOrId: string;
-  };
+  }>;
 };
 
 async function fetchCreatorMeta(identifier: string) {
@@ -51,7 +51,8 @@ async function fetchCreatorMeta(identifier: string) {
 }
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
-  const identifier = decodeURIComponent(params.usernameOrId);
+  const { usernameOrId } = await params;
+  const identifier = decodeURIComponent(usernameOrId);
   const creator = await fetchCreatorMeta(identifier);
 
   if (!creator) {

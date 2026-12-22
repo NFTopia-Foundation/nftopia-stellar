@@ -56,12 +56,25 @@ const withPWA = require('next-pwa')({
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
-  swcMinify: true,
+  // The monorepo root has its own package-lock.json, which makes Next guess
+  // the wrong workspace root for output file tracing. Pin it to this app.
+  outputFileTracingRoot: __dirname,
+  // `swcMinify` was removed: SWC minification is always on since Next 15.
+  // `experimental.forceSwcTransforms` was removed: it only existed to keep
+  // Next on SWC while a Jest-only babel.config.js sat at the project root.
+  // That Babel config now lives inline in jest.config.js, so Next never
+  // detects Babel. See docs/nextjs-upgrade-plan.md.
   images: {
-    domains: ["localhost", "images.unsplash.com"],
-  },
-  experimental: {
-    forceSwcTransforms: true,
+    // `images.domains` is deprecated; remotePatterns is the supported
+    // replacement. Omitting `protocol`/`port` keeps the old domains
+    // behavior of matching any protocol and port for these hosts.
+    remotePatterns: [
+      { hostname: "localhost" },
+      { protocol: "https", hostname: "images.unsplash.com" },
+    ],
+    // Every `quality` value passed to next/image must be listed here
+    // (Next 16 rejects others). Keep in sync with lib/constants/imageDefaults.ts.
+    qualities: [75, 85, 90],
   },
   async headers() {
     return [

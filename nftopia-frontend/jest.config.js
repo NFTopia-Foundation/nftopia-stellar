@@ -1,7 +1,18 @@
 module.exports = {
   testEnvironment: "jsdom",
   transform: {
-    "^.+\\.(js|jsx|ts|tsx)$": "babel-jest",
+    // Babel is configured inline (not in a root babel.config.js) so that
+    // Next.js never sees a Babel config and keeps compiling the app with SWC.
+    "^.+\\.(js|jsx|ts|tsx)$": [
+      "babel-jest",
+      {
+        presets: [
+          ["@babel/preset-env", { targets: { node: "current" } }],
+          ["@babel/preset-react", { runtime: "automatic" }],
+          "@babel/preset-typescript",
+        ],
+      },
+    ],
   },
   transformIgnorePatterns: [
     "node_modules/(?!(eventemitter3)/)",

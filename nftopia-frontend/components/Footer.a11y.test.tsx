@@ -4,7 +4,7 @@ import { axe, toHaveNoViolations } from "jest-axe";
 import Footer from "./Footer";
 import { fireEvent } from "@testing-library/react";
 import "@testing-library/jest-dom";
-import { act } from "react-dom/test-utils";
+import { act } from "react";
 
 jest.mock("next/navigation", () => ({
   useRouter: () => ({
