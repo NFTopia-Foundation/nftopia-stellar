@@ -1,0 +1,26 @@
+version: 2
+updates:
+  # Dependency vulnerability scanning and automated security updates for the
+  # frontend. Scoped to nftopia-frontend/ so backend, admin and mobile-app
+  # dependencies are managed by their own configurations.
+  - package-ecosystem: "npm"
+    directory: "/nftopia-frontend"
+    schedule:
+      interval: "daily"
+    open-pull-requests-limit: 10
+    groups:
+      frontend-dependencies:
+        patterns: ["*"]
+    commit-message:
+      prefix: "frontend(deps):"
+      prefix-development: "frontend(deps-dev):"
+    labels:
+      - "frontend"
+      - "dependencies"
+      - "security"
+    # Security updates for any severity are always allowed. Version updates are
+    # limited to minor/patch bumps; major version bumps require manual review
+    # because next@13.x and wallet SDKs can have breaking changes.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]

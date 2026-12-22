@@ -81,6 +81,25 @@ jobs:
         run: npm ci
 
       # ----------------------------------
+      # Dependency Vulnerability Audit
+      # ----------------------------------
+      # Audits production dependencies for known CVEs at high/critical
+      # severity. Fails CI unless the advisory is covered by a valid,
+      # non-expired entry in nftopia-frontend/audit-allowlist.json.
+      # See nftopia-frontend/docs/DEPENDENCY-AUDIT.md for the triage process.
+      - name: Audit dependencies for known vulnerabilities
+        id: audit
+        run: node scripts/audit-with-allowlist.js --report audit-report.json
+
+      - name: Upload audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-audit-report
+          path: nftopia-frontend/audit-report.json
+          retention-days: 7
+
+      # ----------------------------------
       # TypeScript Strict Type Check
       # ----------------------------------
       - name: Type check

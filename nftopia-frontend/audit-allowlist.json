@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "schema": "https://github.com/NFTopia-Foundation/nftopia-stellar/blob/main/nftopia-frontend/docs/DEPENDENCY-AUDIT.md",
+  "description": "Reviewed allowlist of accepted dependency advisories for nftopia-frontend. Entries here are exceptions — an advisory listed here will NOT fail CI even if it is high/critical. Every entry must have a justification, an owner, and an expiry date so it is revisited.",
+  "advisories": []
+}
