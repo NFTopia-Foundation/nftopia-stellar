@@ -156,7 +156,7 @@ describe('AiModerationProcessor (#527)', () => {
   });
 
   it('flags a listing when the moderation agent calls flag_content, and records the outcome', async () => {
-    mockMessagesCreate(makeToolUseResponse());
+    const create = mockMessagesCreate(makeToolUseResponse());
 
     await processor.handleModerateListing(makeJob());
 
@@ -166,6 +166,11 @@ describe('AiModerationProcessor (#527)', () => {
     expect(
       prometheusService.incrementAiModerationJobProcessed,
     ).toHaveBeenCalledWith('flagged');
+
+    // prompt caching breakpoints (#818)
+    const request = create.mock.calls[0][0];
+    expect(request.system[0].cache_control).toEqual({ type: 'ephemeral' });
+    expect(request.tools[request.tools.length - 1].cache_control).toEqual({ type: 'ephemeral' });
   });
 
   it('auto-clears a below-threshold result instead of flagging it (#642)', async () => {
@@ -189,6 +194,30 @@ describe('AiModerationProcessor (#527)', () => {
     expect(
       prometheusService.incrementAiModerationJobProcessed,
     ).toHaveBeenCalledWith('flagged');
+  });
+
+  it('records moderation cache token usage (#818)', async () => {
+    mockMessagesCreate({
+      content: [{ type: 'text', text: 'No policy violation found.' }],
+      usage: {
+        input_tokens: 150,
+        output_tokens: 20,
+        cache_creation_input_tokens: 300,
+        cache_read_input_tokens: 1200,
+      },
+      model: 'claude-opus-5',
+    });
+
+    await processor.handleModerateListing(makeJob());
+
+    expect(aiUsageService.recordUsage).toHaveBeenCalledWith(
+      null,
+      'claude-opus-5',
+      150,
+      20,
+      'moderation',
+      { cacheCreationInputTokens: 300, cacheReadInputTokens: 1200 },
+    );
   });
 
   it('getConfidenceThreshold reads AI_MODERATION_CONFIDENCE_THRESHOLD, falling back to the sane default for an invalid value (#642)', () => {

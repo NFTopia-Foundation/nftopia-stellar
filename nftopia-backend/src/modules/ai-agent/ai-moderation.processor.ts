@@ -14,6 +14,11 @@ import { ContentFlagService } from './content-flag.service';
 import { ModerationAlertService } from './moderation-alert.service';
 import { PrometheusService } from '../../common/metrics/prometheus';
 import { resolveToolSet } from './tools/tool-set.registry';
+import {
+  cachedSystemPrompt,
+  recordUsageArgs,
+  withCachedTools,
+} from './ai-cache';
 import { DEFAULT_MODERATION_CONFIDENCE_THRESHOLD } from './tools/moderation.tools';
 import { assessStopReason, buildModelRefusalReason } from './ai-stop-reason';
 import {
@@ -276,6 +281,8 @@ export class AiModerationProcessor {
       response = await this.client.beta.messages.create({
         model: 'claude-opus-5',
         max_tokens: 1024,
+        system: cachedSystemPrompt(MODERATION_SYSTEM_PROMPT),
+        tools: withCachedTools(tools),
         system: systemPrompt,
         tools,
         tool_choice: { type: 'auto' },
@@ -296,11 +303,12 @@ export class AiModerationProcessor {
     );
 
     void this.aiUsageService.recordUsage(
-      null,
-      'claude-opus-5',
-      response.usage.input_tokens,
-      response.usage.output_tokens,
-      'moderation',
+      ...recordUsageArgs(
+        null,
+        'claude-opus-5',
+        response.usage,
+        'moderation',
+      ),
     );
 
     // A refusal is NOT a clean verdict (#819): a model that declined to

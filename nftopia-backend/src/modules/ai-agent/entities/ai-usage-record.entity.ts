@@ -32,6 +32,14 @@ export class AiUsageRecord {
   @Column({ name: 'output_tokens', type: 'int' })
   outputTokens: number;
 
+  /** Tokens used to create the prompt-cache entry (#818); 0 on legacy rows. */
+  @Column({ name: 'cache_creation_input_tokens', type: 'int', default: 0 })
+  cacheCreationInputTokens: number;
+
+  /** Tokens read back from the prompt cache (#818); 0 on legacy rows. */
+  @Column({ name: 'cache_read_input_tokens', type: 'int', default: 0 })
+  cacheReadInputTokens: number;
+
   @Column({ name: 'total_tokens', type: 'int' })
   totalTokens: number;
 

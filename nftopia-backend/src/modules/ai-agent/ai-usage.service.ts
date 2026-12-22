@@ -1,4 +1,9 @@
-import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  Logger,
+  Optional,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
@@ -7,7 +12,11 @@ import {
   UserAiCapOverride,
   type RateLimitPointsOverride,
 } from './entities/user-ai-cap-override.entity';
-import { estimateCostUsd } from './ai-usage-pricing';
+import {
+  estimateCostUsd,
+  type CacheTokenUsage,
+} from './ai-usage-pricing';
+import { PrometheusService } from '../../common/metrics/prometheus';
 import type { ToolSetName } from './tools/tool-set.types';
 import type { AiChatRateLimitOverrideLookup } from '../../common/guards/ai-chat-rate-limit.guard';
 
@@ -120,6 +129,7 @@ export class AiUsageService implements AiChatRateLimitOverrideLookup {
     @InjectRepository(UserAiCapOverride)
     private readonly overrideRepo: Repository<UserAiCapOverride>,
     private readonly config: ConfigService,
+    @Optional() private readonly prometheusService?: PrometheusService,
   ) {
     this.dailyCap = Number(
       this.config.get('AI_CHAT_DAILY_TOKEN_CAP') ?? 200_000,
@@ -167,15 +177,31 @@ export class AiUsageService implements AiChatRateLimitOverrideLookup {
     inputTokens: number,
     outputTokens: number,
     toolSet = 'chat',
+    cacheTokens: CacheTokenUsage = {},
     cacheCreationInputTokens = 0,
     cacheReadInputTokens = 0,
   ): Promise<void> {
     try {
-      const totalTokens = inputTokens + outputTokens;
+      const cacheCreationInputTokens = Math.max(
+        0,
+        Math.trunc(cacheTokens.cacheCreationInputTokens ?? 0),
+      );
+      const cacheReadInputTokens = Math.max(
+        0,
+        Math.trunc(cacheTokens.cacheReadInputTokens ?? 0),
+      );
+      // Cache tokens are billed too, so include them in the capped total —
+      // otherwise a hot cache would let a user evade the token caps (#818).
+      const totalTokens =
+        inputTokens +
+        outputTokens +
+        cacheCreationInputTokens +
+        cacheReadInputTokens;
       const estimatedCostUsd = estimateCostUsd(
         model,
         inputTokens,
         outputTokens,
+        { cacheCreationInputTokens, cacheReadInputTokens },
       );
 
       await this.usageRepo.save(
@@ -185,12 +211,20 @@ export class AiUsageService implements AiChatRateLimitOverrideLookup {
           model,
           inputTokens,
           outputTokens,
+          cacheCreationInputTokens,
+          cacheReadInputTokens,
           totalTokens,
           cacheCreationInputTokens,
           cacheReadInputTokens,
           estimatedCostUsd: estimatedCostUsd.toFixed(6),
         }),
       );
+
+      this.prometheusService?.recordAiInputTokens(toolSet, {
+        uncachedInputTokens: inputTokens,
+        cacheCreationInputTokens,
+        cacheReadInputTokens,
+      });
     } catch (err) {
       this.logger.error(
         `Failed to record AI usage for user ${userId}: ${(err as Error).message}`,

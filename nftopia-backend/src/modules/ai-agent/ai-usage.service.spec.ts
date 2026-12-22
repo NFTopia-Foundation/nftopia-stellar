@@ -83,11 +83,34 @@ describe('AiUsageService', () => {
           model: 'claude-opus-5',
           inputTokens: 1_000_000,
           outputTokens: 0,
+          cacheCreationInputTokens: 0,
+          cacheReadInputTokens: 0,
           totalTokens: 1_000_000,
           estimatedCostUsd: '5.000000',
         }),
       );
       expect(usageRepo.save).toHaveBeenCalled();
+    });
+
+    it('records and prices cache token usage (#818)', async () => {
+      const prom = { recordAiInputTokens: jest.fn() } as any;
+      const svc = new (AiUsageService as any)(usageRepo, overrideRepo, config, prom);
+      await svc.recordUsage('user-1', 'claude-opus-5', 1000, 200, 'chat', {
+        cacheCreationInputTokens: 400,
+        cacheReadInputTokens: 2000,
+      });
+
+      const created = usageRepo.create.mock.calls.at(-1)[0] as any;
+      expect(created.cacheCreationInputTokens).toBe(400);
+      expect(created.cacheReadInputTokens).toBe(2000);
+      expect(created.totalTokens).toBe(1000 + 200 + 400 + 2000);
+      // base (1000*5 + 200*25)/1M = 0.01 ; creation 400/1M*5*1.25=0.0025 ; read 2000/1M*5*0.1=0.001
+      expect(created.estimatedCostUsd).toBe('0.013500');
+      expect(prom.recordAiInputTokens).toHaveBeenCalledWith('chat', {
+        uncachedInputTokens: 1000,
+        cacheCreationInputTokens: 400,
+        cacheReadInputTokens: 2000,
+      });
     });
 
     it('records system usage with its tool-set attribution', async () => {

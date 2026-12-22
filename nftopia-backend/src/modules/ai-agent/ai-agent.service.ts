@@ -22,6 +22,11 @@ import { CollectionService } from '../collection/collection.service';
 import { OrderService } from '../order/order.service';
 import { AuctionService } from '../auction/auction.service';
 import { resolveToolSet } from './tools/tool-set.registry';
+import {
+  cachedSystemPrompt,
+  recordUsageArgs,
+  withCachedTools,
+} from './ai-cache';
 import type { ToolSetName } from './tools/tool-set.types';
 import type { DraftListingResult } from './tools/creator-copilot.tools';
 import { AiUsageService } from './ai-usage.service';
@@ -239,8 +244,8 @@ export class AiAgentService {
         max_tokens: 16000,
         thinking: { type: 'adaptive' },
         output_config: { effort: 'medium' },
-        system: SYSTEM_PROMPT,
-        tools,
+        system: cachedSystemPrompt(SYSTEM_PROMPT),
+        tools: withCachedTools(tools),
         messages,
       });
 
@@ -262,6 +267,7 @@ export class AiAgentService {
       // Fire-and-forget: recordUsage never throws, and the reply must not
       // wait on the write.
       void this.aiUsageService.recordUsage(
+        ...recordUsageArgs(userId, finalMessage.model, finalMessage.usage),
         userId,
         finalMessage.model,
         usage.inputTokens,
@@ -465,8 +471,8 @@ export class AiAgentService {
         max_tokens: 64000,
         thinking: { type: 'adaptive' },
         output_config: { effort: 'medium' },
-        system: SYSTEM_PROMPT,
-        tools,
+        system: cachedSystemPrompt(SYSTEM_PROMPT),
+        tools: withCachedTools(tools),
         messages,
         stream: true,
       });
@@ -533,6 +539,7 @@ export class AiAgentService {
       // summed across every tool-runner iteration (#816), not just this
       // final one.
       void this.aiUsageService.recordUsage(
+        ...recordUsageArgs(userId, finalMessage.model, finalMessage.usage),
         userId,
         finalMessage.model,
         usage.inputTokens,
@@ -645,17 +652,19 @@ export class AiAgentService {
       const response = await this.client.beta.messages.create({
         model: 'claude-opus-5',
         max_tokens: 2000,
-        system: CREATOR_COPILOT_SYSTEM_PROMPT,
-        tools,
+        system: cachedSystemPrompt(CREATOR_COPILOT_SYSTEM_PROMPT),
+        tools: withCachedTools(tools),
         tool_choice: { type: 'tool', name: 'draft_listing' },
         messages: [{ role: 'user', content: prompt }],
       });
 
       void this.aiUsageService.recordUsage(
-        userId,
-        response.model,
-        response.usage.input_tokens,
-        response.usage.output_tokens,
+        ...recordUsageArgs(
+          userId,
+          response.model,
+          response.usage,
+          'creator-copilot',
+        ),
       );
 
       // Check stop_reason before trusting the tool payload (#819): a
