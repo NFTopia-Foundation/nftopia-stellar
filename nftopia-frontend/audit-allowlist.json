@@ -1,6 +1,223 @@
 {
   "version": 1,
   "schema": "https://github.com/NFTopia-Foundation/nftopia-stellar/blob/main/nftopia-frontend/docs/DEPENDENCY-AUDIT.md",
-  "description": "Reviewed allowlist of accepted dependency advisories for nftopia-frontend. Entries here are exceptions — an advisory listed here will NOT fail CI even if it is high/critical. Every entry must have a justification, an owner, and an expiry date so it is revisited.",
-  "advisories": []
+  "description": "Reviewed allowlist of accepted dependency advisories for nftopia-frontend. Entries here are exceptions — an advisory listed here will NOT fail CI even if it is high/critical. Every entry must have a justification, an owner, and an expiry date so it is revisited. Entries added here as part of the initial audit setup (#827) cover pre-existing vulnerabilities; each must be remediated or renewed before its expiry date.",
+  "advisories": [
+    {
+      "module_name": "next",
+      "severity": "critical",
+      "justification": "Pre-existing critical advisories in next@13.x (SSRF, RCE in Image Optimization API). Upgrading Next.js is a major version migration requiring significant testing and coordination with the App Router / Server Components usage. To be addressed in a dedicated Next.js upgrade effort.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "websocket-driver",
+      "severity": "critical",
+      "justification": "Pre-existing critical advisories in websocket-driver (message corruption / DoS). Transitive dependency pulled in by wallet SDKs and real-time libraries. Investigate whether a direct dependency can be updated or patched.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "cross-spawn",
+      "severity": "critical",
+      "justification": "Pre-existing critical advisory in cross-spawn (command injection on Windows). Primarily affects Windows-hosted runners; the frontend builds on Linux. Still tracked for remediation.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "protobufjs",
+      "severity": "critical",
+      "justification": "Pre-existing critical advisory in protobufjs (arbitrary code execution). Transitive dependency of Apollo/graphql tooling. Investigate patching or upgrading the transitive dependency.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "next",
+      "severity": "high",
+      "justification": "Pre-existing high advisories in next@13.x (DoS, SSRF, middleware bypass). Covered by the same Next.js upgrade effort as the critical entries.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "axios",
+      "severity": "high",
+      "justification": "Pre-existing high advisories in axios (prototype pollution, ReDoS, credential leaks). Direct dependency used for API clients. Evaluate upgrading axios to a patched minor version.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "fast-uri",
+      "severity": "high",
+      "justification": "Pre-existing high advisories in fast-uri (host confusion, SSRF, path traversal). Transitive dependency. Evaluate whether an update is compatible with the current dependency tree.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "protobufjs",
+      "severity": "high",
+      "justification": "Pre-existing high advisories in protobufjs (code injection, DoS). Covered alongside the critical protobufjs entry.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "websocket-driver",
+      "severity": "high",
+      "justification": "Pre-existing high advisories in websocket-driver (DoS via malformed frames). Covered alongside the critical websocket-driver entry.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "ws",
+      "severity": "high",
+      "justification": "Pre-existing high advisories in ws (memory exhaustion DoS). Transitive dependency of real-time libraries. Evaluate upgrading.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "zod",
+      "severity": "high",
+      "justification": "Pre-existing high advisory in zod (memory exhaustion on oversized collections). Direct dependency used for schema validation. Evaluate upgrading to a patched version.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "brace-expansion",
+      "severity": "high",
+      "justification": "Pre-existing high advisories in brace-expansion (DoS via exponential/unbounded expansion). Transitive dependency. Evaluate upgrading the parent package.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "cross-spawn",
+      "severity": "high",
+      "justification": "Pre-existing high advisories in cross-spawn (command/argument injection on Windows). Covered alongside the critical cross-spawn entry.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "js-yaml",
+      "severity": "high",
+      "justification": "Pre-existing high advisories in js-yaml (quadratic CPU consumption / DoS). Transitive dependency. Evaluate upgrading.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "lodash",
+      "severity": "high",
+      "justification": "Pre-existing high advisory in lodash (code injection via _.template). Transitive dependency. Evaluate upgrading or removing usage.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "minimatch",
+      "severity": "high",
+      "justification": "Pre-existing high advisories in minimatch (ReDoS). Transitive dependency. Evaluate upgrading.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "nanoid",
+      "severity": "high",
+      "justification": "Pre-existing high advisories in nanoid (infinite loop / integer overflow). Transitive dependency. Evaluate upgrading.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "postcss",
+      "severity": "high",
+      "justification": "Pre-existing high advisories in postcss (arbitrary file read / path traversal via source maps). Transitive dependency of the build toolchain. Evaluate upgrading.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "serialize-javascript",
+      "severity": "high",
+      "justification": "Pre-existing high advisory in serialize-javascript (RCE). Transitive dependency of Next.js build. Evaluate upgrading.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "source-map-js",
+      "severity": "high",
+      "justification": "Pre-existing high advisory in source-map-js (event-loop DoS). Transitive dependency of the build toolchain. Evaluate upgrading.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "toml",
+      "severity": "high",
+      "justification": "Pre-existing high advisories in toml-node (uncontrolled recursion, prototype pollution, DoS). Transitive dependency. Evaluate upgrading.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "@grpc/grpc-js",
+      "severity": "high",
+      "justification": "Pre-existing high advisories in @grpc/grpc-js (server/client crash via malformed messages). Transitive dependency. Evaluate upgrading.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "@babel/plugin-transform-modules-systemjs",
+      "severity": "high",
+      "justification": "Pre-existing high advisory in @babel/plugin-transform-modules-systemjs (arbitrary code generation). Transitive dependency of the build toolchain. Evaluate upgrading.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "browserslist",
+      "severity": "high",
+      "justification": "Pre-existing high advisories in browserslist (unbounded memory growth / crash via custom stats). Transitive dependency of the build toolchain. Evaluate upgrading.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "dompurify",
+      "severity": "high",
+      "justification": "Pre-existing high advisory in dompurify (SAFE_FOR_TEMPLATES bypass). Evaluate whether dompurify is used in the frontend and upgrade if so.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "es-toolkit",
+      "severity": "high",
+      "justification": "Pre-existing high advisory in es-toolkit (template injection via compat). Transitive dependency. Evaluate upgrading.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    },
+    {
+      "module_name": "form-data",
+      "severity": "high",
+      "justification": "Pre-existing high advisory in form-data (CRLF injection). Transitive dependency. Evaluate upgrading.",
+      "owner": "@platform-team",
+      "expires_at": "2027-03-31",
+      "issue": "https://github.com/NFTopia-Foundation/nftopia-stellar/issues/827"
+    }
+  ]
 }
