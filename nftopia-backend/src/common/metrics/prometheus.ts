@@ -75,6 +75,20 @@ const transactionReconciliationCorrectionsTotal = new Counter({
   registers: [registry],
 });
 
+export type AiModerationOutcome =
+  | 'flagged'
+  | 'below_threshold'
+  | 'clean'
+  | 'refused'
+  | 'skipped'
+  | 'error';
+
+export type AiModerationQueueState =
+  | 'waiting'
+  | 'active'
+  | 'delayed'
+  | 'failed';
+
 const aiModerationJobsProcessedTotal = new Counter({
   name: 'ai_moderation_jobs_processed_total',
   help: 'Total number of ai-moderation queue jobs processed, by outcome',
@@ -85,6 +99,36 @@ const aiModerationJobsProcessedTotal = new Counter({
 const aiModerationJobsExhaustedTotal = new Counter({
   name: 'ai_moderation_jobs_exhausted_total',
   help: 'Total number of ai-moderation jobs that exhausted all retry attempts',
+  registers: [registry],
+});
+
+const aiModerationQueueJobs = new Gauge({
+  name: 'ai_moderation_queue_jobs',
+  help: 'Current number of jobs in the ai-moderation queue by state',
+  labelNames: ['state'], // 'waiting' | 'active' | 'delayed' | 'failed'
+  registers: [registry],
+});
+
+const aiModerationJobDurationSeconds = new Histogram({
+  name: 'ai_moderation_job_duration_seconds',
+  help: 'End-to-end duration of ai-moderation job processing in seconds',
+  labelNames: ['outcome'], // 'flagged' | 'below_threshold' | 'clean' | 'refused' | 'skipped' | 'error'
+  buckets: [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 60],
+  registers: [registry],
+});
+
+const aiModerationAnthropicCallDurationSeconds = new Histogram({
+  name: 'ai_moderation_anthropic_call_duration_seconds',
+  help: 'Duration of Anthropic messages.create calls during ai-moderation in seconds',
+  labelNames: ['outcome'], // 'success' | 'error'
+  buckets: [0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 60],
+  registers: [registry],
+});
+
+const aiModerationJobWaitSeconds = new Histogram({
+  name: 'ai_moderation_job_wait_seconds',
+  help: 'Time ai-moderation jobs spent waiting in the queue before processing, in seconds',
+  buckets: [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300],
   registers: [registry],
 });
 
@@ -289,15 +333,7 @@ export class PrometheusService {
     }
   }
 
-  incrementAiModerationJobProcessed(
-    outcome:
-      | 'flagged'
-      | 'below_threshold'
-      | 'clean'
-      | 'refused'
-      | 'skipped'
-      | 'error',
-  ): void {
+  incrementAiModerationJobProcessed(outcome: AiModerationOutcome): void {
     try {
       aiModerationJobsProcessedTotal.inc({ outcome });
     } catch (error) {
@@ -313,6 +349,66 @@ export class PrometheusService {
     } catch (error) {
       this.logger.warn(
         `Failed to increment ai_moderation_jobs_exhausted_total: ${error}`,
+      );
+    }
+  }
+
+  setAiModerationQueueJobs(
+    counts: Partial<Record<AiModerationQueueState, number>>,
+  ): void {
+    try {
+      const states: AiModerationQueueState[] = [
+        'waiting',
+        'active',
+        'delayed',
+        'failed',
+      ];
+      for (const state of states) {
+        const value = counts[state];
+        if (typeof value === 'number' && Number.isFinite(value)) {
+          aiModerationQueueJobs.set({ state }, value);
+        }
+      }
+    } catch (error) {
+      this.logger.warn(`Failed to set ai_moderation_queue_jobs: ${error}`);
+    }
+  }
+
+  observeAiModerationJobDuration(
+    outcome: AiModerationOutcome,
+    durationSeconds: number,
+  ): void {
+    try {
+      aiModerationJobDurationSeconds.observe({ outcome }, durationSeconds);
+    } catch (error) {
+      this.logger.warn(
+        `Failed to observe ai_moderation_job_duration_seconds: ${error}`,
+      );
+    }
+  }
+
+  observeAiModerationAnthropicCallDuration(
+    outcome: 'success' | 'error',
+    durationSeconds: number,
+  ): void {
+    try {
+      aiModerationAnthropicCallDurationSeconds.observe(
+        { outcome },
+        durationSeconds,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Failed to observe ai_moderation_anthropic_call_duration_seconds: ${error}`,
+      );
+    }
+  }
+
+  observeAiModerationJobWait(durationSeconds: number): void {
+    try {
+      aiModerationJobWaitSeconds.observe(Math.max(0, durationSeconds));
+    } catch (error) {
+      this.logger.warn(
+        `Failed to observe ai_moderation_job_wait_seconds: ${error}`,
       );
     }
   }
