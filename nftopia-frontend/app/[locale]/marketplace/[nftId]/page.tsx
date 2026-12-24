@@ -49,9 +49,9 @@ async function fetchNFT(nftId: string) {
 export async function generateMetadata({
   params,
 }: {
-  params: { nftId: string; locale: string };
+  params: Promise<{ nftId: string; locale: string }>;
 }): Promise<Metadata> {
-  const { nftId, locale } = params;
+  const { nftId, locale } = await params;
   const nft = await fetchNFT(nftId);
   const localeKey = (Object.keys(fallbacks).includes(locale) ? locale : "en") as keyof typeof fallbacks;
   const tFallback = fallbacks[localeKey];
@@ -103,9 +103,9 @@ export async function generateMetadata({
 export default async function NFTDetailPage({
   params,
 }: {
-  params: { nftId: string; locale: string };
+  params: Promise<{ nftId: string; locale: string }>;
 }) {
-  const { nftId, locale } = params;
+  const { nftId, locale } = await params;
 
   if (!isValidNFTId(nftId)) {
     notFound();

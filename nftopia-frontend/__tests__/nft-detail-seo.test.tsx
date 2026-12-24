@@ -88,7 +88,7 @@ describe("NFT Detail SEO & Server Wrapper", () => {
       });
 
       const metadata = await generateMetadata({
-        params: { nftId: "nft-1", locale: "en" },
+        params: Promise.resolve({ nftId: "nft-1", locale: "en" }),
       });
 
       expect(metadata.title).toBe("Stellar Voyager | NFTopia Marketplace");
@@ -105,7 +105,7 @@ describe("NFT Detail SEO & Server Wrapper", () => {
       });
 
       const metadata = await generateMetadata({
-        params: { nftId: "nft-nonexistent", locale: "en" },
+        params: Promise.resolve({ nftId: "nft-nonexistent", locale: "en" }),
       });
 
       expect(metadata.title).toBe("NFT Not Found | NFTopia Marketplace");
@@ -118,7 +118,7 @@ describe("NFT Detail SEO & Server Wrapper", () => {
       });
 
       const metadata = await generateMetadata({
-        params: { nftId: "nft-nonexistent", locale: "fr" },
+        params: Promise.resolve({ nftId: "nft-nonexistent", locale: "fr" }),
       });
 
       expect(metadata.title).toBe("NFT introuvable | NFTopia Marketplace");
@@ -133,7 +133,7 @@ describe("NFT Detail SEO & Server Wrapper", () => {
       });
 
       const element = await NFTDetailPage({
-        params: { nftId: "nft-1", locale: "en" },
+        params: Promise.resolve({ nftId: "nft-1", locale: "en" }),
       });
 
       render(element);

@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { DebounceTestComponent } from "./DebounceTestComponent";
 import React from "react";
-import { act } from "react-dom/test-utils";
+import { act } from "react";
 
 jest.useFakeTimers();
 

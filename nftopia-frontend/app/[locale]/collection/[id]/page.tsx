@@ -52,9 +52,9 @@ async function fetchCollection(collectionId: string) {
 export async function generateMetadata({
   params,
 }: {
-  params: { id: string; locale: string };
+  params: Promise<{ id: string; locale: string }>;
 }): Promise<Metadata> {
-  const { id, locale } = params;
+  const { id, locale } = await params;
   const collection = await fetchCollection(id);
   const resolvedLocale = getLocale(locale);
   const tFallback = fallbacks[resolvedLocale];
@@ -128,9 +128,9 @@ export async function generateMetadata({
 export default async function CollectionDetailPage({
   params,
 }: {
-  params: { id: string; locale: string };
+  params: Promise<{ id: string; locale: string }>;
 }) {
-  const { id, locale } = params;
+  const { id, locale } = await params;
 
   if (!isValidCollectionId(id)) {
     notFound();

@@ -39,9 +39,9 @@ async function fetchAuction(auctionId: string) {
 export async function generateMetadata({
   params,
 }: {
-  params: { auctionId: string; locale: string };
+  params: Promise<{ auctionId: string; locale: string }>;
 }): Promise<Metadata> {
-  const { auctionId, locale } = params;
+  const { auctionId, locale } = await params;
   const auction = await fetchAuction(auctionId);
   const localeKey = (Object.keys(fallbacks).includes(locale) ? locale : "en") as keyof typeof fallbacks;
   const tFallback = fallbacks[localeKey];
@@ -67,9 +67,9 @@ export async function generateMetadata({
 export default async function AuctionDetailPage({
   params,
 }: {
-  params: { auctionId: string; locale: string };
+  params: Promise<{ auctionId: string; locale: string }>;
 }) {
-  const { auctionId, locale } = params;
+  const { auctionId, locale } = await params;
 
   if (!isValidAuctionId(auctionId)) {
     notFound();

@@ -69,7 +69,7 @@ export default function CreatorDashboardLayout({
       onError={(error, errorInfo) => {
         telemetry.track("creator_dashboard_layout_crash", {
           error_message: error.message.slice(0, 200),
-          component_stack: errorInfo.componentStack.slice(0, 500),
+          component_stack: (errorInfo.componentStack ?? "").slice(0, 500),
           surface: "creator-dashboard",
           status: "layout_crashed",
           severity: "critical",

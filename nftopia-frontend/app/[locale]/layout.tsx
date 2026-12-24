@@ -1,5 +1,6 @@
 "use client";
 
+import { use } from "react";
 import localFont from "next/font/local";
 import { Navbar } from "@/components/navbar";
 import "../globals.css";
@@ -26,12 +27,15 @@ const inter = localFont({
 
 interface LocaleLayoutProps {
   children: React.ReactNode;
-  params: {
+  params: Promise<{
     locale: string;
-  };
+  }>;
 }
 
 export default function LocaleLayout({ children, params }: LocaleLayoutProps) {
+  // Route params are a Promise since Next 15; client layouts unwrap them with use().
+  const { locale } = use(params);
+
   const pathname = usePathname();
   const { t, locales } = useTranslation();
   useFunnelStageTracking();
@@ -51,7 +55,7 @@ export default function LocaleLayout({ children, params }: LocaleLayoutProps) {
   }, {} as Record<string, string>);
 
   return (
-    <html lang={params.locale}>
+    <html lang={locale}>
       <head>
         <meta
           name="viewport"
@@ -86,9 +90,9 @@ export default function LocaleLayout({ children, params }: LocaleLayoutProps) {
             <meta property="og:title" content={t("seo.title")} />
             <meta property="og:description" content={t("seo.description")} />
             <meta property="og:type" content="website" />
-            <meta property="og:locale" content={params.locale} />
+            <meta property="og:locale" content={locale} />
             {locales
-              .filter((loc) => loc !== params.locale)
+              .filter((loc) => loc !== locale)
               .map((alt) => (
                 <meta key={alt} property="og:locale:alternate" content={alt} />
               ))}

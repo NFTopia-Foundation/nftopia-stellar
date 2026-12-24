@@ -22,14 +22,20 @@ module.exports = [
       ".next/static/chunks/main-app-*.js",
       ".next/static/chunks/webpack-*.js",
     ],
-    limit: "55 kB",
+    // Raised from 55 kB for the Next 16 / React 19 upgrade (#831): the
+    // framework chunk is react + react-dom, and React 19's react-dom client is
+    // larger than React 18's (41.4 kB -> 60.4 kB brotli). Not app code.
+    limit: "70 kB",
   },
 
   // ── Browser Compatibility Polyfills ──────────────────────────────────────────
   {
     name: "Global Polyfills",
     path: ".next/static/chunks/polyfills-*.js",
-    limit: "35 kB",
+    // Raised from 35 kB for the Next 16 upgrade (#831): Next's own polyfill
+    // bundle grew (28.0 kB -> 35.2 kB brotli). It is loaded with
+    // <script noModule>, so only legacy browsers ever download it.
+    limit: "40 kB",
   },
 
   // ── Global Stylesheets ───────────────────────────────────────────────────────

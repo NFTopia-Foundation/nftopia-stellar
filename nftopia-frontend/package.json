@@ -3,14 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev -p 5000",
-    "build": "next build",
+    "dev": "next dev -p 5000 --webpack",
+    "build": "next build --webpack",
     "start": "next start",
-    "lint": "next lint",
+    "lint": "eslint .",
     "graphql:codegen": "graphql-codegen --config codegen.ts",
     "graphql:codegen:watch": "graphql-codegen --config codegen.ts --watch",
     "chromatic": "chromatic --project-token=<your-project-token>",
-    "analyze": "ANALYZE=true next build",
+    "analyze": "ANALYZE=true next build --webpack",
     "size-limit": "size-limit",
     "check-bundle-size": "size-limit",
     "lhci:collect": "lhci collect --config=./lighthouserc.js",
@@ -34,8 +34,8 @@
     "@tailwindcss/postcss": "^4.0.15",
     "@types/node": "20.6.2",
     "@types/qrcode": "^1.5.6",
-    "@types/react": "18.2.22",
-    "@types/react-dom": "18.2.7",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "@walletconnect/modal": "^2.7.0",
     "@walletconnect/sign-client": "^2.23.10",
     "@walletconnect/types": "^2.23.10",
@@ -45,8 +45,8 @@
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
     "encoding": "^0.1.13",
-    "eslint": "8.49.0",
-    "eslint-config-next": "13.5.1",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.5.3",
     "firebase": "^11.9.1",
     "framer-motion": "^12.5.0",
     "graphql": "^16.11.0",
@@ -56,14 +56,14 @@
     "localforage": "^1.10.0",
     "lottie-react": "^2.4.1",
     "lucide-react": "^0.446.0",
-    "next": "^13.5.1",
+    "next": "^16.5.3",
     "next-intl": "^4.13.0",
     "next-pwa": "^5.6.0",
     "postcss": "8.4.30",
     "posthog-js": "^1.376.4",
     "qrcode": "^1.5.4",
-    "react": "18.2.0",
-    "react-dom": "18.2.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "react-hook-form": "^7.76.1",
     "react-loading-skeleton": "^3.5.0",
     "shadcn-ui": "^0.9.5",
@@ -110,5 +110,10 @@
   "packageManager": "pnpm@10.26.1",
   "optionalDependencies": {
     "utf-8-validate": "^5.0.10"
+  },
+  "overrides": {
+    "valtio": {
+      "use-sync-external-store": "^1.5.0"
+    }
   }
 }

@@ -1,20 +1,15 @@
+import type { Viewport } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
 import ApolloWrapper from "@/lib/graphql/apollo-wrapper";
 import { AuthProvider } from "@/lib/context/AuthContext";
-import dynamic from "next/dynamic";
 import ExperimentProviderWrapper from '@/lib/experiments/ExperimentProvider';
 import { Toast } from '@/components/ui/toast';
 import UpdateToast from '@/components/ui/UpdateToast';
 import { OfflineQueueManager } from '@/components/offline/OfflineQueueManager';
-
-// ─── SAFE COMPILER SEPARATION ──────────────────────────────────────────
-// Pulling in your isolated TelemetryProvider file with SSR disabled.
-// This completely detaches 'useTelemetry' references from your Server tree.
-const TelemetryProvider = dynamic(
-  () => import("./TelemetryProvider"),
-  { ssr: false }
-);
+// Client-only telemetry mount (SSR disabled inside the client module, since
+// `ssr: false` is not allowed in Server Components from Next 15 on).
+import TelemetryProvider from "./TelemetryProviderLazy";
 
 const inter = localFont({
   src: "../public/fonts/inter-var.woff2",
@@ -29,7 +24,6 @@ export const metadata = {
   title: 'NFTopia - NFT Marketplace',
   description: 'Discover, collect, and trade unique NFTs on the most innovative blockchain marketplace',
   manifest: '/manifest.json',
-  themeColor: '#181359',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
@@ -59,6 +53,11 @@ export const metadata = {
     description: 'Discover, collect, and trade unique NFTs on the most innovative blockchain marketplace',
     images: ['/nftopia-03.png'],
   },
+};
+
+// `themeColor` moved out of `metadata` into the `viewport` export in Next 14.
+export const viewport: Viewport = {
+  themeColor: '#181359',
 };
 
 export default function RootLayout({

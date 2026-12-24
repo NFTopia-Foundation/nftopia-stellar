@@ -24,7 +24,7 @@ export interface FileWithMeta {
     isDragActive: boolean;
     isUploading: boolean;
     getInputProps: () => React.InputHTMLAttributes<HTMLInputElement> & { 
-      ref: React.RefObject<HTMLInputElement> 
+      ref: React.RefObject<HTMLInputElement | null>
     };
     getRootProps: () => React.HTMLAttributes<HTMLElement>;
     clearFiles: () => void;
