@@ -17,6 +17,7 @@ export enum EmailType {
   MODERATION_EXHAUSTED_ALERT = 'moderation_exhausted_alert',
   AI_PLATFORM_SPEND_ALERT = 'ai_platform_spend_alert',
   INDEXER_LAG_ALERT = 'indexer_lag_alert',
+  TRANSACTION_DLQ_ALERT = 'transaction_dlq_alert',
 }
 
 export enum EmailStatus {

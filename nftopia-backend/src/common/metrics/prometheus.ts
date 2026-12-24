@@ -173,6 +173,18 @@ const sorobanRpcCircuitState = new Gauge({
   registers: [registry],
 });
 
+const transactionRetryQueueSize = new Gauge({
+  name: 'transaction_retry_queue_size',
+  help: 'Current number of pending and processing transaction retries (#743)',
+  registers: [registry],
+});
+
+const transactionRetryDlqSize = new Gauge({
+  name: 'transaction_retry_dlq_size',
+  help: 'Current number of transaction retries in the dead-letter queue (DLQ) (#743)',
+  registers: [registry],
+});
+
 @Injectable()
 export class PrometheusService {
   private readonly logger = new Logger(PrometheusService.name);
@@ -434,6 +446,17 @@ export class PrometheusService {
       sorobanRpcCircuitState.set(value);
     } catch (error) {
       this.logger.warn(`Failed to set soroban_rpc_circuit_state: ${error}`);
+    }
+  }
+
+  setTransactionRetryQueueMetrics(queueSize: number, dlqSize: number): void {
+    try {
+      transactionRetryQueueSize.set(queueSize);
+      transactionRetryDlqSize.set(dlqSize);
+    } catch (error) {
+      this.logger.warn(
+        `Failed to set transaction_retry_queue_size/dlq_size: ${error}`,
+      );
     }
   }
 

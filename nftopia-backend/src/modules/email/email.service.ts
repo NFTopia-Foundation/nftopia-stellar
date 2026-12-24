@@ -238,6 +238,28 @@ export class EmailService {
     );
   }
 
+  async sendTransactionDlqAlertEmail(
+    to: string,
+    dlqSize: number,
+    queueSize: number,
+    threshold: number,
+    suppressedCount: number,
+  ): Promise<void> {
+    const { html, text } = this.templateService.render(
+      'transaction-dlq-alert',
+      { dlqSize, queueSize, threshold, suppressedCount },
+    );
+
+    await this.enqueue(
+      EmailType.TRANSACTION_DLQ_ALERT,
+      to,
+      `Transaction-retry DLQ alert (${dlqSize} entries)`,
+      html,
+      text,
+      { dlqSize, queueSize, threshold, suppressedCount },
+    );
+  }
+
   private async enqueue(
     type: EmailType,
     to: string,
