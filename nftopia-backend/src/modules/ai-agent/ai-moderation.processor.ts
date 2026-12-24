@@ -1,9 +1,15 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { Process, Processor, OnQueueFailed } from '@nestjs/bull';
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
+import { InjectQueue, Process, Processor, OnQueueFailed } from '@nestjs/bull';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { isUUID } from 'class-validator';
-import type { Job } from 'bull';
+import type { Job, Queue } from 'bull';
 import Anthropic from '@anthropic-ai/sdk';
 import type { BetaMessage } from '@anthropic-ai/sdk/resources/beta/messages';
 import { ConfigService } from '@nestjs/config';
@@ -12,7 +18,10 @@ import { StellarNft } from '../../nft/entities/stellar-nft.entity';
 import { Collection } from '../collection/entities/collection.entity';
 import { ContentFlagService } from './content-flag.service';
 import { ModerationAlertService } from './moderation-alert.service';
-import { PrometheusService } from '../../common/metrics/prometheus';
+import {
+  PrometheusService,
+  type AiModerationOutcome,
+} from '../../common/metrics/prometheus';
 import { resolveToolSet } from './tools/tool-set.registry';
 import { DEFAULT_MODERATION_CONFIDENCE_THRESHOLD } from './tools/moderation.tools';
 import { assessStopReason, buildModelRefusalReason } from './ai-stop-reason';
@@ -76,11 +85,14 @@ export function buildCollectionModerationPrompt(
  * not forced — unlike AiAgentService.draftListing's forced tool_choice,
  * moderation must be free to conclude "no violation" and call nothing.
  */
+const QUEUE_METRICS_REFRESH_INTERVAL_MS = 15_000;
+
 @Injectable()
 @Processor(AI_MODERATION_QUEUE_NAME)
-export class AiModerationProcessor {
+export class AiModerationProcessor implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AiModerationProcessor.name);
   private readonly client = new Anthropic();
+  private queueMetricsTimer?: NodeJS.Timeout;
 
   constructor(
     @InjectRepository(StellarNft)
@@ -92,7 +104,69 @@ export class AiModerationProcessor {
     private readonly configService: ConfigService,
     @InjectRepository(Collection)
     private readonly collectionRepo: Repository<Collection>,
+    @Optional()
+    @InjectQueue(AI_MODERATION_QUEUE_NAME)
+    private readonly moderationQueue?: Queue,
   ) {}
+
+  onModuleInit(): void {
+    if (!this.moderationQueue) {
+      return;
+    }
+    void this.refreshQueueDepth();
+    this.queueMetricsTimer = setInterval(() => {
+      void this.refreshQueueDepth();
+    }, QUEUE_METRICS_REFRESH_INTERVAL_MS);
+    this.queueMetricsTimer.unref();
+  }
+
+  onModuleDestroy(): void {
+    if (this.queueMetricsTimer) {
+      clearInterval(this.queueMetricsTimer);
+      this.queueMetricsTimer = undefined;
+    }
+  }
+
+  /**
+   * Refreshes the `ai_moderation_queue_jobs` Prometheus gauge from Bull's
+   * `getJobCounts()`. Best-effort so transient Redis issues never disrupt
+   * queue processing or `/metrics` scrapes.
+   */
+  async refreshQueueDepth(): Promise<void> {
+    if (!this.moderationQueue) {
+      return;
+    }
+    try {
+      const counts = await this.moderationQueue.getJobCounts();
+      this.prometheusService.setAiModerationQueueJobs({
+        waiting: counts.waiting,
+        active: counts.active,
+        delayed: counts.delayed,
+        failed: counts.failed,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Failed to refresh ai-moderation queue depth metrics: ${(error as Error).message}`,
+      );
+    }
+  }
+
+  private elapsedSeconds(startNs: bigint): number {
+    return Number(process.hrtime.bigint() - startNs) / 1e9;
+  }
+
+  private observeJobWait(job: Job): void {
+    if (typeof job.timestamp !== 'number' || !Number.isFinite(job.timestamp)) {
+      return;
+    }
+    const processedAtMs =
+      typeof job.processedOn === 'number' && Number.isFinite(job.processedOn)
+        ? job.processedOn
+        : Date.now();
+    this.prometheusService.observeAiModerationJobWait(
+      Math.max(0, (processedAtMs - job.timestamp) / 1000),
+    );
+  }
 
   /**
    * Minimum model confidence (#642) for a moderation result to actually
@@ -132,6 +206,10 @@ export class AiModerationProcessor {
   async handleModerateListing(
     job: Job<ListingModerationJobData>,
   ): Promise<void> {
+    const startNs = process.hrtime.bigint();
+    let outcome: AiModerationOutcome = 'error';
+    this.observeJobWait(job);
+
     const { listingId, nftContractId, nftTokenId } = job.data;
     const attempt = job.attemptsMade + 1;
     const maxAttempts =
@@ -142,50 +220,63 @@ export class AiModerationProcessor {
         `(attempt ${attempt}/${maxAttempts})`,
     );
 
-    // Idempotency guard (#527): skip a redelivered job whose listing has
-    // already been flagged, before spending an Anthropic call on it.
-    const existingFlag = await this.contentFlagService.findExistingFlag(
-      'listing',
-      listingId,
-    );
-    if (existingFlag) {
-      this.logger.log(
-        `Listing ${listingId} already has flag ${existingFlag.id} — skipping duplicate moderation.`,
+    try {
+      // Idempotency guard (#527): skip a redelivered job whose listing has
+      // already been flagged, before spending an Anthropic call on it.
+      const existingFlag = await this.contentFlagService.findExistingFlag(
+        'listing',
+        listingId,
       );
-      this.prometheusService.incrementAiModerationJobProcessed('skipped');
-      return;
-    }
+      if (existingFlag) {
+        this.logger.log(
+          `Listing ${listingId} already has flag ${existingFlag.id} — skipping duplicate moderation.`,
+        );
+        outcome = 'skipped';
+        this.prometheusService.incrementAiModerationJobProcessed('skipped');
+        return;
+      }
 
-    const nft = await this.stellarNftRepo.findOne({
-      where: { contractId: nftContractId, tokenId: nftTokenId },
-      relations: ['metadata'],
-    });
-    if (!nft) {
-      this.logger.warn(
-        `Listing ${listingId}: NFT ${nftContractId}/${nftTokenId} not found — nothing to moderate.`,
+      const nft = await this.stellarNftRepo.findOne({
+        where: { contractId: nftContractId, tokenId: nftTokenId },
+        relations: ['metadata'],
+      });
+      if (!nft) {
+        this.logger.warn(
+          `Listing ${listingId}: NFT ${nftContractId}/${nftTokenId} not found — nothing to moderate.`,
+        );
+        outcome = 'skipped';
+        this.prometheusService.incrementAiModerationJobProcessed('skipped');
+        return;
+      }
+
+      outcome = await this.runModeration({
+        entityType: 'listing',
+        entityId: listingId,
+        systemPrompt: MODERATION_SYSTEM_PROMPT,
+        prompt: buildModerationPrompt({
+          name: nft.metadata?.name ?? null,
+          description: nft.metadata?.description ?? null,
+          attributes: nft.metadata?.attributes ?? null,
+        }),
+        attempt,
+        maxAttempts,
+      });
+    } finally {
+      this.prometheusService.observeAiModerationJobDuration(
+        outcome,
+        this.elapsedSeconds(startNs),
       );
-      this.prometheusService.incrementAiModerationJobProcessed('skipped');
-      return;
     }
-
-    await this.runModeration({
-      entityType: 'listing',
-      entityId: listingId,
-      systemPrompt: MODERATION_SYSTEM_PROMPT,
-      prompt: buildModerationPrompt({
-        name: nft.metadata?.name ?? null,
-        description: nft.metadata?.description ?? null,
-        attributes: nft.metadata?.attributes ?? null,
-      }),
-      attempt,
-      maxAttempts,
-    });
   }
 
   @Process(MODERATE_COLLECTION_JOB)
   async handleModerateCollection(
     job: Job<CollectionModerationJobData>,
   ): Promise<void> {
+    const startNs = process.hrtime.bigint();
+    let outcome: AiModerationOutcome = 'error';
+    this.observeJobWait(job);
+
     const { collectionId } = job.data;
     const attempt = job.attemptsMade + 1;
     const maxAttempts =
@@ -196,48 +287,57 @@ export class AiModerationProcessor {
         `(attempt ${attempt}/${maxAttempts})`,
     );
 
-    // Idempotency guard (#821, mirroring listings): skip a redelivered
-    // job whose collection has already been flagged, before spending an
-    // Anthropic call on it.
-    const existingFlag = await this.contentFlagService.findExistingFlag(
-      'collection',
-      collectionId,
-    );
-    if (existingFlag) {
-      this.logger.log(
-        `Collection ${collectionId} already has flag ${existingFlag.id} — skipping duplicate moderation.`,
+    try {
+      // Idempotency guard (#821, mirroring listings): skip a redelivered
+      // job whose collection has already been flagged, before spending an
+      // Anthropic call on it.
+      const existingFlag = await this.contentFlagService.findExistingFlag(
+        'collection',
+        collectionId,
       );
-      this.prometheusService.incrementAiModerationJobProcessed('skipped');
-      return;
-    }
+      if (existingFlag) {
+        this.logger.log(
+          `Collection ${collectionId} already has flag ${existingFlag.id} — skipping duplicate moderation.`,
+        );
+        outcome = 'skipped';
+        this.prometheusService.incrementAiModerationJobProcessed('skipped');
+        return;
+      }
 
-    // Re-read the row at job time so the latest name/description/images
-    // are moderated, not a snapshot from when the event fired.
-    const collection = await this.collectionRepo.findOne({
-      where: { id: collectionId },
-    });
-    if (!collection) {
-      this.logger.warn(
-        `Collection ${collectionId} not found — nothing to moderate.`,
+      // Re-read the row at job time so the latest name/description/images
+      // are moderated, not a snapshot from when the event fired.
+      const collection = await this.collectionRepo.findOne({
+        where: { id: collectionId },
+      });
+      if (!collection) {
+        this.logger.warn(
+          `Collection ${collectionId} not found — nothing to moderate.`,
+        );
+        outcome = 'skipped';
+        this.prometheusService.incrementAiModerationJobProcessed('skipped');
+        return;
+      }
+
+      outcome = await this.runModeration({
+        entityType: 'collection',
+        entityId: collectionId,
+        systemPrompt: COLLECTION_MODERATION_SYSTEM_PROMPT,
+        prompt: buildCollectionModerationPrompt({
+          name: collection.name,
+          symbol: collection.symbol,
+          description: collection.description ?? null,
+          imageUrl: collection.imageUrl,
+          bannerImageUrl: collection.bannerImageUrl ?? null,
+        }),
+        attempt,
+        maxAttempts,
+      });
+    } finally {
+      this.prometheusService.observeAiModerationJobDuration(
+        outcome,
+        this.elapsedSeconds(startNs),
       );
-      this.prometheusService.incrementAiModerationJobProcessed('skipped');
-      return;
     }
-
-    await this.runModeration({
-      entityType: 'collection',
-      entityId: collectionId,
-      systemPrompt: COLLECTION_MODERATION_SYSTEM_PROMPT,
-      prompt: buildCollectionModerationPrompt({
-        name: collection.name,
-        symbol: collection.symbol,
-        description: collection.description ?? null,
-        imageUrl: collection.imageUrl,
-        bannerImageUrl: collection.bannerImageUrl ?? null,
-      }),
-      attempt,
-      maxAttempts,
-    });
   }
 
   /**
@@ -253,7 +353,7 @@ export class AiModerationProcessor {
     prompt: string;
     attempt: number;
     maxAttempts: number;
-  }): Promise<void> {
+  }): Promise<AiModerationOutcome> {
     const { entityType, entityId, systemPrompt, prompt, attempt, maxAttempts } =
       args;
     const label = entityType === 'listing' ? 'Listing' : 'Collection';
@@ -272,6 +372,8 @@ export class AiModerationProcessor {
     }
 
     let response: BetaMessage;
+    const callStartNs = process.hrtime.bigint();
+    let callOutcome: 'success' | 'error' = 'error';
     try {
       response = await this.client.beta.messages.create({
         model: 'claude-opus-5',
@@ -281,6 +383,7 @@ export class AiModerationProcessor {
         tool_choice: { type: 'auto' },
         messages: [{ role: 'user', content: prompt }],
       });
+      callOutcome = 'success';
     } catch (err) {
       this.logger.error(
         `Moderation call failed for ${entityType}=${entityId} (attempt ${attempt}/${maxAttempts}): ${(err as Error).message}`,
@@ -288,6 +391,11 @@ export class AiModerationProcessor {
       this.prometheusService.incrementAiModerationJobProcessed('error');
       // Rethrow so Bull schedules the next retry per MODERATION_JOB_OPTIONS.
       throw err;
+    } finally {
+      this.prometheusService.observeAiModerationAnthropicCallDuration(
+        callOutcome,
+        this.elapsedSeconds(callStartNs),
+      );
     }
 
     this.logger.log(
@@ -316,7 +424,7 @@ export class AiModerationProcessor {
         entityId,
         assessment.refusal,
       );
-      return;
+      return 'refused';
     }
 
     const toolUseBlock = response.content.find(
@@ -341,7 +449,7 @@ export class AiModerationProcessor {
         `${label} ${entityId}: moderation agent found no policy violation.`,
       );
       this.prometheusService.incrementAiModerationJobProcessed('clean');
-      return;
+      return 'clean';
     }
 
     if (!isUUID(entityId)) {
@@ -355,7 +463,7 @@ export class AiModerationProcessor {
           'recorded against it. Skipping.',
       );
       this.prometheusService.incrementAiModerationJobProcessed('skipped');
-      return;
+      return 'skipped';
     }
 
     try {
@@ -373,9 +481,11 @@ export class AiModerationProcessor {
         this.prometheusService.incrementAiModerationJobProcessed(
           'below_threshold',
         );
+        return 'below_threshold';
       } else {
         this.logger.log(`${label} ${entityId} flagged for moderation review.`);
         this.prometheusService.incrementAiModerationJobProcessed('flagged');
+        return 'flagged';
       }
     } catch (err) {
       this.logger.error(

@@ -38,6 +38,14 @@ describe('AiModerationProcessor (#527)', () => {
   const prometheusService = {
     incrementAiModerationJobProcessed: jest.fn(),
     incrementAiModerationJobsExhausted: jest.fn(),
+    setAiModerationQueueJobs: jest.fn(),
+    observeAiModerationJobDuration: jest.fn(),
+    observeAiModerationAnthropicCallDuration: jest.fn(),
+    observeAiModerationJobWait: jest.fn(),
+  };
+
+  const moderationQueue = {
+    getJobCounts: jest.fn(),
   };
 
   const moderationAlertService = {
@@ -134,6 +142,12 @@ describe('AiModerationProcessor (#527)', () => {
       entityId: LISTING_ID,
     });
     configService.get.mockReturnValue(undefined); // falls back to the 0.5 default
+    moderationQueue.getJobCounts.mockResolvedValue({
+      waiting: 3,
+      active: 1,
+      delayed: 2,
+      failed: 4,
+    });
     collectionRepo.findOne.mockResolvedValue({
       id: COLLECTION_ID,
       name: 'Official Stellar Giveaway',
@@ -152,6 +166,7 @@ describe('AiModerationProcessor (#527)', () => {
       aiUsageService as never,
       configService as never,
       collectionRepo as never,
+      moderationQueue as never,
     );
   });
 
@@ -677,6 +692,95 @@ describe('AiModerationProcessor (#527)', () => {
         `collection:${COLLECTION_ID}`,
         'anthropic 529',
       );
+    });
+  });
+
+  describe('Prometheus queue depth & latency metrics (#773)', () => {
+    it('observes job duration, Anthropic call duration, and queue wait on success', async () => {
+      mockMessagesCreate(makeToolUseResponse());
+      const job = makeJob();
+      job.timestamp = 1_700_000_000_000;
+      job.processedOn = 1_700_000_002_500;
+
+      await processor.handleModerateListing(job);
+
+      expect(prometheusService.observeAiModerationJobWait).toHaveBeenCalledWith(
+        2.5,
+      );
+      expect(
+        prometheusService.observeAiModerationAnthropicCallDuration,
+      ).toHaveBeenCalledWith('success', expect.any(Number));
+      expect(
+        prometheusService.observeAiModerationJobDuration,
+      ).toHaveBeenCalledWith('flagged', expect.any(Number));
+    });
+
+    it('observes job duration and Anthropic call duration on error', async () => {
+      const client = (processor as unknown as { client: unknown }).client as {
+        beta: { messages: { create: jest.Mock } };
+      };
+      client.beta.messages.create = jest
+        .fn()
+        .mockRejectedValue(new Error('anthropic timeout'));
+      const job = makeJob();
+      job.timestamp = 1_700_000_000_000;
+      job.processedOn = 1_700_000_001_000;
+
+      await expect(processor.handleModerateListing(job)).rejects.toThrow(
+        'anthropic timeout',
+      );
+
+      expect(prometheusService.observeAiModerationJobWait).toHaveBeenCalledWith(
+        1,
+      );
+      expect(
+        prometheusService.observeAiModerationAnthropicCallDuration,
+      ).toHaveBeenCalledWith('error', expect.any(Number));
+      expect(
+        prometheusService.observeAiModerationJobDuration,
+      ).toHaveBeenCalledWith('error', expect.any(Number));
+    });
+
+    it('observes job duration for skipped jobs without observing Anthropic call duration', async () => {
+      contentFlagService.findExistingFlag.mockResolvedValue({
+        id: 'existing-flag',
+        entityType: 'listing',
+        entityId: LISTING_ID,
+      });
+
+      await processor.handleModerateListing(makeJob());
+
+      expect(
+        prometheusService.observeAiModerationJobDuration,
+      ).toHaveBeenCalledWith('skipped', expect.any(Number));
+      expect(
+        prometheusService.observeAiModerationAnthropicCallDuration,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('refreshes ai_moderation_queue_jobs gauge from moderationQueue.getJobCounts()', async () => {
+      await processor.refreshQueueDepth();
+
+      expect(moderationQueue.getJobCounts).toHaveBeenCalledTimes(1);
+      expect(prometheusService.setAiModerationQueueJobs).toHaveBeenCalledWith({
+        waiting: 3,
+        active: 1,
+        delayed: 2,
+        failed: 4,
+      });
+    });
+
+    it('swallows getJobCounts() errors without throwing', async () => {
+      const warnSpy = jest
+        .spyOn((processor as unknown as { logger: Logger }).logger, 'warn')
+        .mockImplementation();
+      moderationQueue.getJobCounts.mockRejectedValue(new Error('redis down'));
+
+      await expect(processor.refreshQueueDepth()).resolves.toBeUndefined();
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('redis down'),
+      );
+      expect(prometheusService.setAiModerationQueueJobs).not.toHaveBeenCalled();
     });
   });
 });

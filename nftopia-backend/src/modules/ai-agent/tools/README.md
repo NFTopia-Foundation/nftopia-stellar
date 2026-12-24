@@ -137,8 +137,20 @@ model actually calls `flag_content`.
   timeout) retries rather than failing permanently on the first attempt;
   the processor rethrows on failure so Bull drives the retry.
 - **Observability**: structured `Logger` output per job (attempt count,
-  outcome) plus the `ai_moderation_jobs_processed_total` Prometheus
-  counter, labeled by outcome (`flagged`/`clean`/`skipped`/`error`).
+  outcome) plus Prometheus metrics exported from `common/metrics/prometheus.ts`:
+  - `ai_moderation_jobs_processed_total` (counter, label `outcome`:
+    `flagged`/`below_threshold`/`clean`/`refused`/`skipped`/`error`)
+  - `ai_moderation_jobs_exhausted_total` (counter — jobs that exhausted all
+    retry attempts)
+  - `ai_moderation_queue_jobs` (gauge, label `state`:
+    `waiting`/`active`/`delayed`/`failed`, refreshed from
+    `moderationQueue.getJobCounts()` every 15s by `AiModerationProcessor`)
+  - `ai_moderation_job_duration_seconds` (histogram, label `outcome` —
+    end-to-end duration observed for every job exit path)
+  - `ai_moderation_anthropic_call_duration_seconds` (histogram, label
+    `outcome`: `success`/`error` — latency around Anthropic `messages.create`)
+  - `ai_moderation_job_wait_seconds` (histogram — queue wait time computed as
+    job `processedOn` minus enqueue `timestamp`)
 - **On-chain-only listings**: a listing created via the
   `ENABLE_ONCHAIN_SETTLEMENT` path has no persisted `listings` row (its
   id is an on-chain sale id, not a UUID). `flag_content`'s schema requires

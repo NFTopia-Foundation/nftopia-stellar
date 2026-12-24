@@ -89,7 +89,13 @@ describe('listing.created -> ai-moderation queue -> ContentFlag (integration, #5
   let contentFlagService: ContentFlagService;
 
   const stellarNftRepo = { findOne: jest.fn() };
-  const prometheusService = { incrementAiModerationJobProcessed: jest.fn() };
+  const prometheusService = {
+    incrementAiModerationJobProcessed: jest.fn(),
+    observeAiModerationJobDuration: jest.fn(),
+    observeAiModerationAnthropicCallDuration: jest.fn(),
+    observeAiModerationJobWait: jest.fn(),
+    setAiModerationQueueJobs: jest.fn(),
+  };
   let processor: AiModerationProcessor;
 
   const mockMessagesCreate = (response: unknown) => {
