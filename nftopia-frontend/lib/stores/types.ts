@@ -1,10 +1,12 @@
 // Auth Store Types
+export type StellarWalletProvider = 'freighter' | 'albedo' | 'walletconnect';
+
 export interface User {
   id?: string;
   sub?: string;
   address?: string;
   walletAddress: string;
-  walletProvider?: string;
+  walletProvider?: StellarWalletProvider | string;
   isArtist?: boolean;
   username?: string;
   email?: string;
@@ -19,6 +21,24 @@ export interface User {
   updatedAt?: string;
 }
 
+export interface WalletChallenge {
+  nonce: string;
+  challenge?: string;
+  expiresAt?: string;
+}
+
+export interface WalletRecord {
+  walletAddress: string;
+  walletProvider?: StellarWalletProvider | string;
+  isPrimary?: boolean;
+  linkedAt?: string;
+}
+
+export interface WalletLinkResult {
+  linked: boolean;
+  wallet?: WalletRecord;
+}
+
 export interface AuthState {
   user: User | null;
   loading: boolean;
@@ -30,8 +50,6 @@ export interface AuthActions {
   setUser: (user: User | null) => void;
   setLoading: (loading: boolean) => void;
   setError: (error: string | null) => void;
-  requestNonce: (walletAddress: string) => Promise<string>;
-  verifySignature: (walletAddress: string, signature: [string, string]) => Promise<void>;
   logout: () => Promise<void>;
   clearError: () => void;
 }
@@ -54,22 +72,25 @@ export type AuthStore = {
   register: (email: string, password: string, username?: string) => Promise<void>;
   emailLogin: (email: string, password: string) => Promise<void>;
 
-  // Wallet auth
-  getWalletChallenge: (walletAddress: string, walletProvider?: string) => Promise<unknown>;
-  verifyWalletSignature: (walletAddress: string, nonce: string, signature: string, walletProvider?: string) => Promise<void>;
-  linkWallet: (walletAddress: string, nonce: string, signature: string, walletProvider?: string) => Promise<unknown>;
-  unlinkWallet: (walletAddress: string) => Promise<unknown>;
-  listWallets: () => Promise<unknown>;
-
-  // Legacy Starknet methods (kept for backward compat)
-  requestNonce: (walletAddress: string) => Promise<string>;
-  verifySignature: (
+  // Stellar wallet auth
+  getWalletChallenge: (
     walletAddress: string,
-    signature: [string, string],
+    walletProvider?: StellarWalletProvider | string
+  ) => Promise<WalletChallenge>;
+  verifyWalletSignature: (
+    walletAddress: string,
     nonce: string,
-    walletProvider: 'freighter' | 'albedo' | 'walletconnect',
-    locale: string
+    signature: string,
+    walletProvider?: StellarWalletProvider | string
   ) => Promise<void>;
+  linkWallet: (
+    walletAddress: string,
+    nonce: string,
+    signature: string,
+    walletProvider?: StellarWalletProvider | string
+  ) => Promise<WalletLinkResult>;
+  unlinkWallet: (walletAddress: string) => Promise<void>;
+  listWallets: () => Promise<WalletRecord[]>;
 
   // Token / session
   refreshToken: () => Promise<string>;
@@ -96,6 +117,11 @@ export interface Collection {
   category?: string;
 }
 
+export interface NFTAttribute {
+  trait_type: string;
+  value: string | number | boolean;
+}
+
 export interface NFT {
   id: string;
   name: string;
@@ -108,12 +134,25 @@ export interface NFT {
   isListed: boolean;
   likes: number;
   views: number;
-  attributes?: Array<{
-    trait_type: string;
-    value: string | number | boolean;
-  }>;
+  attributes?: NFTAttribute[];
   createdAt: string;
   updatedAt?: string;
+}
+
+export interface PaginationState {
+  page: number;
+  limit: number;
+  total: number;
+  hasMore: boolean;
+}
+
+export interface CollectionLoadingState {
+  collections: boolean;
+  userCollections: boolean;
+  nfts: boolean;
+  userNFTs: boolean;
+  creating: boolean;
+  updating: boolean;
 }
 
 export interface CollectionState {
@@ -122,28 +161,11 @@ export interface CollectionState {
   currentCollection: Collection | null;
   nfts: NFT[];
   userNFTs: NFT[];
-  loading: {
-    collections: boolean;
-    userCollections: boolean;
-    nfts: boolean;
-    userNFTs: boolean;
-    creating: boolean;
-    updating: boolean;
-  };
+  loading: CollectionLoadingState;
   error: string | null;
   pagination: {
-    collections: {
-      page: number;
-      limit: number;
-      total: number;
-      hasMore: boolean;
-    };
-    nfts: {
-      page: number;
-      limit: number;
-      total: number;
-      hasMore: boolean;
-    };
+    collections: PaginationState;
+    nfts: PaginationState;
   };
 }
 
@@ -159,12 +181,12 @@ export interface CollectionActions {
   updateNFT: (id: string, updates: Partial<NFT>) => void;
   removeNFT: (id: string) => void;
   setUserNFTs: (nfts: NFT[]) => void;
-  setLoading: (key: keyof CollectionState['loading'], loading: boolean) => void;
+  setLoading: (key: keyof CollectionLoadingState, loading: boolean) => void;
   setError: (error: string | null) => void;
   clearError: () => void;
-  setPagination: (
-    type: 'collections' | 'nfts',
-    pagination: Partial<CollectionState['pagination']['collections'] | CollectionState['pagination']['nfts']>
+  setPagination: <K extends keyof CollectionState['pagination']>(
+    type: K,
+    pagination: Partial<PaginationState>
   ) => void;
   fetchCollections: () => Promise<void>;
   fetchUserCollections: () => Promise<void>;
@@ -236,21 +258,29 @@ export interface PreferencesActions {
 
 export type PreferencesStore = PreferencesState & PreferencesActions;
 
+export type ToastType = 'success' | 'error' | 'warning' | 'info';
+
+export type SearchSortBy = 'newest' | 'oldest' | 'price_low' | 'price_high' | 'most_liked';
+
+export interface SearchFilters {
+  category: string;
+  priceRange: [number, number];
+  sortBy: SearchSortBy;
+}
+
+export interface ToastState {
+  message: string;
+  type: ToastType;
+  id: string;
+}
+
 export interface AppState {
   isOnline: boolean;
   sidebarOpen: boolean;
   modalStack: string[];
-  toast: {
-    message: string;
-    type: 'success' | 'error' | 'warning' | 'info';
-    id: string;
-  } | null;
+  toast: ToastState | null;
   searchQuery: string;
-  searchFilters: {
-    category: string;
-    priceRange: [number, number];
-    sortBy: 'newest' | 'oldest' | 'price_low' | 'price_high' | 'most_liked';
-  };
+  searchFilters: SearchFilters;
 }
 
 export interface AppActions {
@@ -259,10 +289,10 @@ export interface AppActions {
   pushModal: (modalId: string) => void;
   popModal: () => void;
   clearModals: () => void;
-  showToast: (message: string, type: 'success' | 'error' | 'warning' | 'info') => void;
+  showToast: (message: string, type: ToastType) => void;
   hideToast: () => void;
   setSearchQuery: (query: string) => void;
-  setSearchFilters: (filters: Partial<AppState['searchFilters']>) => void;
+  setSearchFilters: (filters: Partial<SearchFilters>) => void;
   resetSearchFilters: () => void;
 }
 
@@ -289,7 +319,8 @@ export interface NotificationState {
 
 export interface NotificationActions {
   addNotification: (
-    notification: Omit<NotificationItem, 'id' | 'timestamp' | 'read'> & Partial<Pick<NotificationItem, 'id' | 'timestamp' | 'read'>>
+    notification: Omit<NotificationItem, 'id' | 'timestamp' | 'read'> &
+      Partial<Pick<NotificationItem, 'id' | 'timestamp' | 'read'>>
   ) => void;
   markAsRead: (id: string) => void;
   markAllAsRead: () => void;
@@ -307,4 +338,3 @@ export interface RootStore {
   app: AppStore;
   notifications: NotificationStore;
 }
-
