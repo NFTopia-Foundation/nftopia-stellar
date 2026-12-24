@@ -394,5 +394,12 @@
       "ban": "Ban",
       "unban": "Unban"
     }
+  },
+  "moderationAlert": {
+    "title": "AI moderation backlog alert",
+    "summary": "{{pending}} pending flags · {{waiting}} waiting · {{failed}} failed",
+    "pendingBadge": "{{count}} pending flags",
+    "viewQueue": "Review queue",
+    "dismiss": "Dismiss moderation alert"
   }
 }
