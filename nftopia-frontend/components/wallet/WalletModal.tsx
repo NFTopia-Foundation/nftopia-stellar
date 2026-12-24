@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useRef, useCallback } from "react";
 import QRCode from "qrcode";
+import Image from "next/image";
 import {
   X,
   AlertCircle,
@@ -336,9 +337,13 @@ export function WalletModal({ open, onClose, onConnected }: WalletModalProps) {
               {/* QR Container */}
               <div className="relative w-44 h-44 sm:w-48 sm:h-48 bg-white p-2.5 rounded-xl shadow-inner flex items-center justify-center overflow-hidden">
                 {qrDataUrl ? (
-                  <img
+                  <Image
                     src={qrDataUrl}
                     alt="WalletConnect QR Code"
+                    width={256}
+                    height={256}
+                    // Generated data: URL; there is nothing for the optimizer to do.
+                    unoptimized
                     className="w-full h-full object-contain rounded-lg"
                   />
                 ) : error ? (

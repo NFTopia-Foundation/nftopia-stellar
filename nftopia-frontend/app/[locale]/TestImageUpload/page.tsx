@@ -2,11 +2,13 @@
 
 import { uploadToFirebase } from "@/lib/firebase/uploadtofirebase";
 import { useState } from "react";
+import { RemoteImage } from "@/components/image";
 
 export default function Page() {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [fileUrl, setFileUrl] = useState<string>("");
+  const [imageFailed, setImageFailed] = useState(false);
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -25,6 +27,7 @@ export default function Page() {
       const url = await uploadToFirebase(imageFile);
       console.log("File uploaded to:", url);
       setFileUrl(url || "");
+      setImageFailed(false);
       setImageFile(null);
     } catch (error) {
       console.error("Upload failed:", error);
@@ -66,13 +69,13 @@ export default function Page() {
         {fileUrl && (
           <div className="mt-3">
             <p className="text-sm text-green-400">Upload complete!</p>
-            <img
-              src={fileUrl}
+            <RemoteImage
+              src={imageFailed ? "/images/fallbacks/nft-fallback.svg" : fileUrl}
               alt="Uploaded"
+              width={128}
+              height={128}
               className="w-32 h-auto rounded border border-nftopia-border"
-              onError={(e) => {
-                (e.target as HTMLImageElement).src = '/images/fallbacks/nft-fallback.svg';
-              }}
+              onError={() => setImageFailed(true)}
             />
           </div>
         )}

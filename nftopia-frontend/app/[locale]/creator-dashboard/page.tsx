@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { useTranslation } from "@/hooks/useTranslation";
 import { TrendingUp, Users, DollarSign, Package, AlertCircle, ShoppingBag, Plus } from "lucide-react";
 import Link from "next/link";
+import { RemoteImage } from "@/components/image";
 import { StatsCardsRow } from "@/components/dashboard/StatsCardsRow";
 import { QuickActions } from "@/components/dashboard/QuickActions";
 import { ActivityFeed } from "@/components/dashboard/ActivityFeed";
@@ -267,7 +268,8 @@ export default function CreatorDashboardPage() {
         {user && (
           <div className="flex items-center space-x-3 bg-card border border-border/80 px-4 py-2.5 rounded-xl shadow-sm backdrop-blur-sm">
             {user.avatarUrl ? (
-              <img src={user.avatarUrl} alt="avatar" className="w-9 h-9 rounded-full border border-border object-cover" />
+              <RemoteImage src={user.avatarUrl} alt="avatar" width={36} height={36} quality={75}
+                className="w-9 h-9 rounded-full border border-border object-cover" />
             ) : (
               <div className="w-9 h-9 rounded-full bg-primary/20 flex items-center justify-center font-bold text-primary">
                 {user.username?.slice(0, 2).toUpperCase() || "US"}

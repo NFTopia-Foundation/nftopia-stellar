@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
+import { RemoteImage } from "@/components/image";
+import { IMAGE_DEFAULTS } from "@/lib/constants/imageDefaults";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useDebounce } from "@/hooks/useDebounce";
 import { CircuitBackground } from "@/components/circuit-background";
@@ -188,11 +190,12 @@ function AuctionCard({ auction, t }: { auction: AuctionItem; t: (key: string, op
       {/* Image */}
       <div className="relative h-[220px] overflow-hidden">
         {nft?.image ? (
-          <img
+          <RemoteImage
             src={nft.image}
             alt={nft.name}
-            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
-            loading="lazy"
+            fill
+            sizes={IMAGE_DEFAULTS.sizes.nftCard}
+            className="object-cover transition-transform duration-500 group-hover:scale-110"
             onError={(e) => {
               (e.target as HTMLImageElement).style.display = "none";
               (e.target as HTMLImageElement).nextElementSibling?.classList.remove("hidden");
