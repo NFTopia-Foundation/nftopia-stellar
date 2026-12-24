@@ -3,6 +3,7 @@ import { persist, createJSONStorage, PersistOptions } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Auction, Bid, AuctionFormData } from '@/types';
 import apiClient from '@/lib/api/sample';
+import { clearAllPersistedData } from '@/src/utils/store.factory';
 
 interface AuctionStore {
   auctions: Auction[];
@@ -20,6 +21,7 @@ interface AuctionStore {
   fetchBidHistory: (auctionId: string) => Promise<void>;
   toggleWatch: (auctionId: string) => Promise<void>;
   setFilters: (filters: any) => void;
+  resetForLogout: () => Promise<void>;
 }
 
 export const useAuctionStore = create<AuctionStore>()(
@@ -148,6 +150,19 @@ export const useAuctionStore = create<AuctionStore>()(
       setFilters: (filters: any) => {
         set({ filters });
         get().fetchAuctions(filters);
+      },
+
+      resetForLogout: async () => {
+        set({
+          auctions: [],
+          currentAuction: null,
+          bidHistory: [],
+          watchedAuctions: [],
+          loading: false,
+          error: null,
+          filters: {},
+        });
+        await clearAllPersistedData(['auction-storage']);
       },
     }),
     {

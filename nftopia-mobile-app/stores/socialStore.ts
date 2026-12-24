@@ -36,6 +36,7 @@ export interface SocialState {
   getUserActivity: (userId: string) => ActivityEvent[];
   setFollowState: (userId: string, following: boolean) => void;
   clearError: () => void;
+  resetForLogout: () => Promise<void>;
 }
 
 // ============================================================
@@ -70,6 +71,7 @@ export const useSocialStore = createStore<SocialState>({
     getUserActivity: () => [],
     setFollowState: () => {},
     clearError: () => {},
+    resetForLogout: async () => {},
   },
   actions: (set, get) => ({
     // ── State defaults ──────────────────────────────────────
@@ -217,6 +219,17 @@ export const useSocialStore = createStore<SocialState>({
 
     clearError: () => {
       set({ error: null });
+    },
+
+    resetForLogout: async () => {
+      set({
+        followingMap: {},
+        countsMap: {},
+        mutualFollowersMap: {},
+        activityMap: {},
+        isLoading: false,
+        error: null,
+      });
     },
   }),
   devtools: {
