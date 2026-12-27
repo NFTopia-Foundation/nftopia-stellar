@@ -217,6 +217,7 @@ export class NftService {
     }
 
     const indexedNft = await this.findById(savedNft.id);
+    this.eventEmitter.emit('nft.minted', { nftId: indexedNft.id });
     this.emitSearchEvent('search.nft.upsert', { nftId: indexedNft.id });
     this.prometheusService.incrementNftMint(dto.collectionId);
     this.nftMediaService.pregenerateVariants(savedNft);
@@ -274,6 +275,16 @@ export class NftService {
     }
 
     const indexedNft = await this.findById(nft.id);
+    const metadataChanged =
+      dto.name !== undefined ||
+      dto.description !== undefined ||
+      dto.imageUrl !== undefined ||
+      dto.animationUrl !== undefined ||
+      dto.externalUrl !== undefined ||
+      dto.attributes !== undefined;
+    if (metadataChanged) {
+      this.eventEmitter.emit('nft.metadata.updated', { nftId: indexedNft.id });
+    }
     this.emitSearchEvent('search.nft.upsert', { nftId: indexedNft.id });
     this.nftMediaService.pregenerateVariants(nft);
     return indexedNft;

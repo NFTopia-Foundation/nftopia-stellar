@@ -157,6 +157,9 @@ describe('NftService', () => {
 
     expect(result.id).toBe('nft-1');
     expect(mockMetadataRepo.save).toHaveBeenCalled();
+    expect(mockEventEmitter.emit).toHaveBeenCalledWith('nft.minted', {
+      nftId: 'nft-1',
+    });
     expect(mockSorobanService.getLatestLedger).toHaveBeenCalled();
     expect(mockPrometheusService.incrementNftMint).toHaveBeenCalled();
     expect(mockNftMediaService.pregenerateVariants).toHaveBeenCalled();
@@ -213,6 +216,9 @@ describe('NftService', () => {
 
     expect(mockMetadataRepo.delete).toHaveBeenCalledWith({ nftId: 'nft-1' });
     expect(mockNftRepo.save).toHaveBeenCalled();
+    expect(mockEventEmitter.emit).toHaveBeenCalledWith('nft.metadata.updated', {
+      nftId: 'nft-1',
+    });
   });
 
   it('forbids update by non-owner', async () => {

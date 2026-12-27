@@ -21,6 +21,7 @@ export interface CreateContentFlagInput {
   reason: string;
   severity: ContentFlagSeverity;
   confidence: number;
+  contentHash?: string;
 }
 
 export interface ResolveContentFlagInput {
@@ -61,8 +62,11 @@ export class ContentFlagService {
   async findExistingFlag(
     entityType: ContentFlagEntityType,
     entityId: string,
+    contentHash?: string,
   ): Promise<ContentFlag | null> {
-    return this.contentFlagRepo.findOne({ where: { entityType, entityId } });
+    return this.contentFlagRepo.findOne({
+      where: { entityType, entityId, ...(contentHash ? { contentHash } : {}) },
+    });
   }
 
   async createFlag(input: CreateContentFlagInput): Promise<ContentFlag> {
@@ -72,6 +76,7 @@ export class ContentFlagService {
       reason: input.reason,
       severity: input.severity,
       confidence: input.confidence,
+      contentHash: input.contentHash,
       raisedBy: AI_AGENT_RAISED_BY,
       status: 'pending',
     });
@@ -100,7 +105,9 @@ export class ContentFlagService {
       qb.andWhere('flag.status = :status', { status: filter.status });
     }
     if (filter.entityType) {
-      qb.andWhere('flag.entityType = :entityType', { entityType: filter.entityType });
+      qb.andWhere('flag.entityType = :entityType', {
+        entityType: filter.entityType,
+      });
     }
 
     const total = await qb.getCount();
@@ -171,7 +178,10 @@ export class ContentFlagService {
   async bulkResolveFlags(
     ids: string[],
     input: ResolveContentFlagInput,
-  ): Promise<{ resolved: ContentFlag[]; failed: { id: string; reason: string }[] }> {
+  ): Promise<{
+    resolved: ContentFlag[];
+    failed: { id: string; reason: string }[];
+  }> {
     const resolved: ContentFlag[] = [];
     const failed: { id: string; reason: string }[] = [];
 

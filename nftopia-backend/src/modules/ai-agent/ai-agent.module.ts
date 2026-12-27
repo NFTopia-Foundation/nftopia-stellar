@@ -20,6 +20,7 @@ import { ContentFlag } from './entities/content-flag.entity';
 import { AiToolCallLog } from './entities/ai-tool-call-log.entity';
 import { StellarNft } from '../../nft/entities/stellar-nft.entity';
 import { NftMetadata } from '../../nft/entities/nft-metadata.entity';
+import { Nft } from '../nft/entities/nft.entity';
 import {
   AI_CHAT_RATE_LIMIT_OVERRIDES,
   AiChatRateLimitGuard,
@@ -29,6 +30,7 @@ import { CopilotRateLimitGuard } from '../../common/guards/copilot-rate-limit.gu
 import { copilotRateLimiterProvider } from '../../common/guards/copilot-rate-limiter.provider';
 import { ListingCreatedListener } from './listeners/listing-created.listener';
 import { CollectionModerationListener } from './listeners/collection-moderation.listener';
+import { NftModerationListener } from './listeners/nft-moderation.listener';
 import { Collection } from '../collection/entities/collection.entity';
 import { AI_MODERATION_QUEUE_NAME } from './listeners/ai-moderation.types';
 import { ContentFlagService } from './content-flag.service';
@@ -56,6 +58,7 @@ import { AiPlatformSpendService } from './ai-platform-spend.service';
       // by AiModerationProcessor (#527) to fetch what it's moderating.
       StellarNft,
       NftMetadata,
+      Nft,
       // Collection rows are re-read at job time by AiModerationProcessor's
       // collection handler (#821).
       Collection,
@@ -82,6 +85,7 @@ import { AiPlatformSpendService } from './ai-platform-spend.service';
     copilotRateLimiterProvider,
     ListingCreatedListener,
     CollectionModerationListener,
+    NftModerationListener,
     AiModerationProcessor,
     ModerationAlertService,
     ContentFlagService,

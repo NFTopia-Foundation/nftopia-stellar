@@ -10,6 +10,7 @@ import { registerToolSet, unregisterToolSet } from './tools/tool-set.registry';
 import type {
   CollectionModerationJobData,
   ListingModerationJobData,
+  NftModerationJobData,
 } from './listeners/ai-moderation.types';
 import type { StellarNft } from '../../nft/entities/stellar-nft.entity';
 import type { ContentFlagService } from './content-flag.service';
@@ -23,6 +24,10 @@ describe('AiModerationProcessor (#527)', () => {
   const COLLECTION_ID = '223e4567-e89b-12d3-a456-426614174000';
 
   const stellarNftRepo = {
+    findOne: jest.fn(),
+  };
+
+  const nftRepo = {
     findOne: jest.fn(),
   };
 
@@ -167,7 +172,59 @@ describe('AiModerationProcessor (#527)', () => {
       configService as never,
       collectionRepo as never,
       moderationQueue as never,
+      nftRepo as never,
     );
+  });
+
+  it('moderates an NFT and records the content hash for idempotency', async () => {
+    const nftId = '323e4567-e89b-12d3-a456-426614174000';
+    nftRepo.findOne.mockResolvedValue({
+      id: nftId,
+      name: 'Minted NFT',
+      description: 'A collectible',
+      attributes: [{ traitType: 'Rarity', value: 'Rare' }],
+    });
+    mockMessagesCreate(
+      makeToolUseResponse({ entityType: 'nft', entityId: nftId }),
+    );
+
+    await processor.handleModerateNft({
+      data: { nftId } as NftModerationJobData,
+      attemptsMade: 0,
+      opts: { attempts: 3 },
+    } as unknown as Job<NftModerationJobData>);
+
+    expect(contentFlagService.findExistingFlag).toHaveBeenCalledWith(
+      'nft',
+      nftId,
+      expect.stringMatching(/^[a-f0-9]{64}$/),
+    );
+    expect(contentFlagService.createFlag).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entityType: 'nft',
+        entityId: nftId,
+        contentHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+      }),
+    );
+  });
+
+  it('skips the same NFT content hash without calling the model', async () => {
+    const nftId = '323e4567-e89b-12d3-a456-426614174000';
+    nftRepo.findOne.mockResolvedValue({
+      id: nftId,
+      name: 'Unchanged NFT',
+      description: null,
+      attributes: [],
+    });
+    contentFlagService.findExistingFlag.mockResolvedValue({ id: 'flag-1' });
+
+    await processor.handleModerateNft({
+      data: { nftId } as NftModerationJobData,
+      attemptsMade: 0,
+      opts: { attempts: 3 },
+    } as unknown as Job<NftModerationJobData>);
+
+    expect(contentFlagService.createFlag).not.toHaveBeenCalled();
   });
 
   it('flags a listing when the moderation agent calls flag_content, and records the outcome', async () => {

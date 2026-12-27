@@ -26,6 +26,7 @@ export interface ModerationToolsDeps {
    * input" pattern as creator-copilot.tools.ts's expectedNftId (#528).
    */
   expectedEntity: { entityType: ContentFlagEntityType; entityId: string };
+  contentHash?: string;
   /**
    * Minimum model confidence (#642) for flag_content to actually persist a
    * reviewable flag. Below this, the call is a no-op from the DB's
@@ -128,7 +129,10 @@ export function buildModerationTools(deps: ModerationToolsDeps) {
         });
       }
 
-      const flag = await contentFlagService.createFlag(input);
+      const flag = await contentFlagService.createFlag({
+        ...input,
+        contentHash: deps.contentHash,
+      });
       return JSON.stringify({
         id: flag.id,
         status: flag.status,

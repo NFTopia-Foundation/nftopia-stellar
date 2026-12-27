@@ -50,6 +50,10 @@ export class ContentFlag {
   @Column({ type: 'text' })
   reason: string;
 
+  /** SHA-256 of the moderated content; enables re-moderation after edits. */
+  @Column({ name: 'content_hash', type: 'varchar', length: 64, nullable: true })
+  contentHash?: string;
+
   @Column({ type: 'varchar', length: 20 })
   severity: ContentFlagSeverity;
 

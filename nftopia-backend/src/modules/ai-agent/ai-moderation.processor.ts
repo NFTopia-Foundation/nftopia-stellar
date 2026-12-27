@@ -15,6 +15,7 @@ import type { BetaMessage } from '@anthropic-ai/sdk/resources/beta/messages';
 import { ConfigService } from '@nestjs/config';
 import { AiUsageService } from './ai-usage.service';
 import { StellarNft } from '../../nft/entities/stellar-nft.entity';
+import { Nft } from '../nft/entities/nft.entity';
 import { Collection } from '../collection/entities/collection.entity';
 import { ContentFlagService } from './content-flag.service';
 import { ModerationAlertService } from './moderation-alert.service';
@@ -29,10 +30,13 @@ import {
   AI_MODERATION_QUEUE_NAME,
   MODERATE_COLLECTION_JOB,
   MODERATE_LISTING_JOB,
+  MODERATE_NFT_JOB,
   type CollectionModerationJobData,
   type ListingModerationJobData,
+  type NftModerationJobData,
 } from './listeners/ai-moderation.types';
 import type { ToolLogger } from './tools/tool-set.types';
+import { createHash } from 'node:crypto';
 
 export const MODERATION_SYSTEM_PROMPT = `You are the NFTopia content moderation agent. Given an NFT \
 listing's name, description, and attributes, decide whether it violates platform policy: \
@@ -51,6 +55,26 @@ interface ModeratableNftContent {
 
 export function buildModerationPrompt(content: ModeratableNftContent): string {
   return `Review this NFT listing for policy violations:\n${JSON.stringify(content, null, 2)}`;
+}
+
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, item]) => [key, canonicalize(item)]),
+    );
+  }
+  return value;
+}
+
+export function hashModeratedNftContent(
+  content: ModeratableNftContent,
+): string {
+  return createHash('sha256')
+    .update(JSON.stringify(canonicalize(content)))
+    .digest('hex');
 }
 
 export const COLLECTION_MODERATION_SYSTEM_PROMPT = `You are the NFTopia content moderation agent. Given an NFT \
@@ -107,6 +131,9 @@ export class AiModerationProcessor implements OnModuleInit, OnModuleDestroy {
     @Optional()
     @InjectQueue(AI_MODERATION_QUEUE_NAME)
     private readonly moderationQueue?: Queue,
+    @Optional()
+    @InjectRepository(Nft)
+    private readonly nftRepo?: Repository<Nft>,
   ) {}
 
   onModuleInit(): void {
@@ -269,6 +296,65 @@ export class AiModerationProcessor implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  @Process(MODERATE_NFT_JOB)
+  async handleModerateNft(job: Job<NftModerationJobData>): Promise<void> {
+    const startNs = process.hrtime.bigint();
+    let outcome: AiModerationOutcome = 'error';
+    this.observeJobWait(job);
+    const { nftId } = job.data;
+    const attempt = job.attemptsMade + 1;
+    const maxAttempts =
+      typeof job.opts.attempts === 'number' ? job.opts.attempts : 1;
+
+    try {
+      if (!this.nftRepo) {
+        throw new Error('NFT repository is not configured for moderation');
+      }
+      const nft = await this.nftRepo.findOne({
+        where: { id: nftId },
+        relations: ['attributes'],
+      });
+      if (!nft) {
+        this.logger.warn(`NFT ${nftId} not found — nothing to moderate.`);
+        outcome = 'skipped';
+        this.prometheusService.incrementAiModerationJobProcessed('skipped');
+        return;
+      }
+
+      const content: ModeratableNftContent = {
+        name: nft.name,
+        description: nft.description ?? null,
+        attributes: nft.attributes ?? null,
+      };
+      const contentHash = hashModeratedNftContent(content);
+      const existingFlag = await this.contentFlagService.findExistingFlag(
+        'nft',
+        nft.id,
+        contentHash,
+      );
+      if (existingFlag) {
+        outcome = 'skipped';
+        this.prometheusService.incrementAiModerationJobProcessed('skipped');
+        return;
+      }
+
+      outcome = await this.runModeration({
+        entityType: 'nft',
+        entityId: nft.id,
+        contentHash,
+        systemPrompt: MODERATION_SYSTEM_PROMPT,
+        prompt: buildModerationPrompt(content),
+        attempt,
+        maxAttempts,
+      });
+    } finally {
+      this.prometheusService.observeAiModerationJobDuration(
+        outcome,
+        this.elapsedSeconds(startNs),
+      );
+    }
+  }
+
   @Process(MODERATE_COLLECTION_JOB)
   async handleModerateCollection(
     job: Job<CollectionModerationJobData>,
@@ -347,8 +433,9 @@ export class AiModerationProcessor implements OnModuleInit, OnModuleDestroy {
    * agent calls flag_content at/above the confidence threshold.
    */
   private async runModeration(args: {
-    entityType: 'listing' | 'collection';
+    entityType: 'listing' | 'collection' | 'nft';
     entityId: string;
+    contentHash?: string;
     systemPrompt: string;
     prompt: string;
     attempt: number;
@@ -356,11 +443,17 @@ export class AiModerationProcessor implements OnModuleInit, OnModuleDestroy {
   }): Promise<AiModerationOutcome> {
     const { entityType, entityId, systemPrompt, prompt, attempt, maxAttempts } =
       args;
-    const label = entityType === 'listing' ? 'Listing' : 'Collection';
+    const label =
+      entityType === 'listing'
+        ? 'Listing'
+        : entityType === 'nft'
+          ? 'NFT'
+          : 'Collection';
 
     const tools = resolveToolSet('moderation', {
       contentFlagService: this.contentFlagService,
       expectedEntity: { entityType, entityId },
+      contentHash: args.contentHash,
       confidenceThreshold: this.getConfidenceThreshold(),
       toolLogger: this.toolLogger,
     });
@@ -423,6 +516,7 @@ export class AiModerationProcessor implements OnModuleInit, OnModuleDestroy {
         entityType,
         entityId,
         assessment.refusal,
+        args.contentHash,
       );
       return 'refused';
     }
@@ -503,9 +597,10 @@ export class AiModerationProcessor implements OnModuleInit, OnModuleDestroy {
    * and logged rather than misreported as clean.
    */
   private async recordModelRefusalFlag(
-    entityType: 'listing' | 'collection',
+    entityType: 'listing' | 'collection' | 'nft',
     entityId: string,
     refusal: Parameters<typeof buildModelRefusalReason>[0],
+    contentHash?: string,
   ): Promise<void> {
     const label = entityType === 'listing' ? 'Listing' : 'Collection';
     if (!isUUID(entityId)) {
@@ -524,6 +619,7 @@ export class AiModerationProcessor implements OnModuleInit, OnModuleDestroy {
         reason: buildModelRefusalReason(refusal),
         severity: 'high',
         confidence: 0,
+        contentHash,
       });
       this.prometheusService.incrementAiModerationJobProcessed('refused');
     } catch (err) {
@@ -544,13 +640,24 @@ export class AiModerationProcessor implements OnModuleInit, OnModuleDestroy {
    */
   @OnQueueFailed()
   async onFailed(
-    job: Job<ListingModerationJobData> | Job<CollectionModerationJobData>,
+    job:
+      | Job<ListingModerationJobData>
+      | Job<CollectionModerationJobData>
+      | Job<NftModerationJobData>,
     err: Error,
   ): Promise<void> {
-    const entityType: 'listing' | 'collection' =
-      'collectionId' in job.data ? 'collection' : 'listing';
-    const entityId =
-      'collectionId' in job.data ? job.data.collectionId : job.data.listingId;
+    const entityType: 'listing' | 'collection' | 'nft' =
+      'collectionId' in job.data
+        ? 'collection'
+        : 'nftId' in job.data
+          ? 'nft'
+          : 'listing';
+    const entityId: string =
+      'collectionId' in job.data
+        ? job.data.collectionId
+        : 'nftId' in job.data
+          ? job.data.nftId
+          : (job.data as ListingModerationJobData).listingId;
     const maxAttempts =
       typeof job.opts.attempts === 'number' ? job.opts.attempts : 1;
 
@@ -579,7 +686,7 @@ export class AiModerationProcessor implements OnModuleInit, OnModuleDestroy {
    * review queue. Best-effort: an @OnQueueFailed handler must not throw.
    */
   private async flagExhausted(
-    entityType: 'listing' | 'collection',
+    entityType: 'listing' | 'collection' | 'nft',
     entityId: string,
     errorMessage: string,
   ): Promise<void> {
