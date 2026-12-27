@@ -321,5 +321,16 @@
     "emptyCollectionsMessage": "Tap the heart on a collection to save it here for later.",
     "browseCollections": "Browse Collections",
     "nftCountLabel": "NFTs"
+  },
+  "report": {
+    "action": "Report",
+    "reportProfile": "Report profile",
+    "reportNft": "Report NFT",
+    "reportCollection": "Report collection",
+    "hiddenProfileTitle": "Profile hidden",
+    "hiddenNftTitle": "NFT hidden",
+    "hiddenCollectionTitle": "Collection hidden",
+    "hiddenDescription": "You chose to hide this content after reporting it.",
+    "goBack": "Go Back"
   }
 }

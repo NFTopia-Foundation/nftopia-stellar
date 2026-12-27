@@ -10,19 +10,25 @@ import {
   RefreshControl,
   Alert,
 } from 'react-native';
+import { useTranslation } from 'react-i18next';
 import apiClient from '@/lib/api/sample';
 import { useAuthStore } from '@/stores/authStore';
 import { FavoriteButton } from '@/components/ui/FavoriteButton';
+import ReportModal from '@/src/components/ReportModal';
+import { isContentHidden } from '@/src/services/moderation/report.service';
 import { Collection, NFT } from '@/types';
 
 export default function CollectionDetailScreen({ route, navigation }: any) {
   const { collectionId } = route.params;
+  const { t } = useTranslation();
   const { user } = useAuthStore();
   const [collection, setCollection] = useState<Collection | null>(null);
   const [nfts, setNfts] = useState<NFT[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isLiked, setIsLiked] = useState(false);
+  const [reportModalVisible, setReportModalVisible] = useState(false);
+  const [isHidden, setIsHidden] = useState(false);
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -45,6 +51,20 @@ export default function CollectionDetailScreen({ route, navigation }: any) {
   useEffect(() => {
     fetchData();
     apiClient.trackEvent('collection_detail_view', { collectionId });
+  }, [collectionId]);
+
+  useEffect(() => {
+    let active = true;
+    setIsHidden(false);
+    setReportModalVisible(false);
+    isContentHidden('collection', collectionId)
+      .then((hidden) => {
+        if (active) setIsHidden(hidden);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [collectionId]);
 
   const handleLike = async () => {
@@ -82,6 +102,29 @@ export default function CollectionDetailScreen({ route, navigation }: any) {
   };
 
   const isOwner = user?.id === collection?.creatorId;
+  const isOwnCollection =
+    !!user &&
+    !!collection &&
+    (user.id === collection.creatorId ||
+      user.id === collection.creator?.id ||
+      (!!user.walletAddress && collection.creator?.address === user.walletAddress));
+
+  if (isHidden) {
+    return (
+      <View style={styles.errorContainer}>
+        <Text style={styles.errorTitle}>{t('report.hiddenCollectionTitle')}</Text>
+        <Text style={styles.errorMessage}>{t('report.hiddenDescription')}</Text>
+        <TouchableOpacity
+          style={styles.retryButton}
+          onPress={() => navigation.goBack()}
+          accessibilityRole="button"
+          accessibilityLabel={t('report.goBack')}
+        >
+          <Text style={styles.retryText}>{t('report.goBack')}</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
 
   if (loading && !collection) {
     return (
@@ -145,6 +188,17 @@ export default function CollectionDetailScreen({ route, navigation }: any) {
         <View style={styles.favoriteWrap}>
           <FavoriteButton id={collection.id} kind="collection" size="md" testID="collection-favorite" />
         </View>
+        {!isOwnCollection && (
+          <TouchableOpacity
+            style={styles.actionButton}
+            onPress={() => setReportModalVisible(true)}
+            accessibilityRole="button"
+            accessibilityLabel={t('report.reportCollection')}
+            testID="collection-detail-report-button"
+          >
+            <Text style={styles.actionText}>{t('report.action')}</Text>
+          </TouchableOpacity>
+        )}
         {isOwner && (
           <>
             <TouchableOpacity style={styles.actionButton} onPress={() => navigation.navigate('EditCollection', { collectionId })}>
@@ -210,6 +264,18 @@ export default function CollectionDetailScreen({ route, navigation }: any) {
           </View>
         )}
       </View>
+
+      {!isOwnCollection && (
+        <ReportModal
+          visible={reportModalVisible}
+          targetType="collection"
+          targetId={collection.id}
+          onClose={() => setReportModalVisible(false)}
+          onSubmitted={({ hideForMe }) => {
+            if (hideForMe) setIsHidden(true);
+          }}
+        />
+      )}
     </ScrollView>
   );
 }

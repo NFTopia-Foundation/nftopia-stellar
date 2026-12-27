@@ -8,9 +8,10 @@ interface Props {
   targetType: ReportTargetType;
   targetId: string;
   onClose: () => void;
+  onSubmitted?: (result: { hideForMe: boolean }) => void;
 }
 
-export default function ReportModal({ visible, targetType, targetId, onClose }: Props) {
+export default function ReportModal({ visible, targetType, targetId, onClose, onSubmitted }: Props) {
   const [reason, setReason] = useState<ReportReason>('spam');
   const [details, setDetails] = useState('');
   const [hideForMe, setHideForMe] = useState(false);
@@ -20,9 +21,18 @@ export default function ReportModal({ visible, targetType, targetId, onClose }: 
   const handleSubmit = async () => {
     setSubmitting(true);
     try {
-      await submitReport({ targetType, targetId, reason, details: details.trim() || undefined, hideForMe });
+      const shouldHide = hideForMe;
+      await submitReport({
+        targetType,
+        targetId,
+        reason,
+        details: details.trim() || undefined,
+        hideForMe: shouldHide,
+      });
       showSuccess('Report submitted. Thank you for helping keep NFTopia safe.');
       setDetails('');
+      setHideForMe(false);
+      onSubmitted?.({ hideForMe: shouldHide });
       onClose();
     } catch (error) {
       showError(error instanceof Error ? error.message : 'Unable to submit report.');
