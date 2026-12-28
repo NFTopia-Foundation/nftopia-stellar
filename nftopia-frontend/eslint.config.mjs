@@ -28,7 +28,15 @@ export default [
 
       // ✅ Next.js-Specific Rules
       "@next/next/no-html-link-for-pages": "off", // Disable if using external links
-      "@next/next/no-img-element": "off", // Disable if using `<img>` instead of `<Image>`
+      // Use next/image (components/image/RemoteImage for data-driven URLs).
+      "@next/next/no-img-element": "error",
+    },
+  },
+  {
+    // Test doubles (e.g. a mocked next/image) may render a plain <img>.
+    files: ["**/__tests__/**", "**/*.test.{ts,tsx}", "**/*.spec.{ts,tsx}", "e2e/**"],
+    rules: {
+      "@next/next/no-img-element": "off",
     },
   },
   {

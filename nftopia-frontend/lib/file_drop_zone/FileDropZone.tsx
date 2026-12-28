@@ -1,4 +1,5 @@
 import React from 'react';
+import Image from 'next/image';
 import { useFileDrop } from './useFileDrop';
 import './FileDropZone.css'
 
@@ -17,6 +18,8 @@ export const FileDropZone: React.FC<FileDropZoneProps> = ({
   uploadFn,
   showUploadButton = false,
 }) => {
+  // Previews whose blob: URL failed to load show the fallback image instead.
+  const [failedPreviews, setFailedPreviews] = React.useState<Set<string>>(() => new Set());
   const {
     files,
     isDragActive,
@@ -60,13 +63,17 @@ export const FileDropZone: React.FC<FileDropZoneProps> = ({
             {files.map((file) => (
               <li key={file.id}>
                 {file.previewUrl ? (
-                      <img
-                        src={file.previewUrl}
+                      <Image
+                        src={failedPreviews.has(file.id) ? '/images/fallbacks/nft-fallback.svg' : file.previewUrl}
                         alt={file.file.name}
+                        width={50}
                         height={50}
-                        onError={(e) => {
-                          (e.target as HTMLImageElement).src = '/images/fallbacks/nft-fallback.svg';
-                        }}
+                        // Local blob: preview of the picked file; nothing to optimize.
+                        unoptimized
+                        style={{ width: 'auto', height: 50 }}
+                        onError={() =>
+                          setFailedPreviews((prev) => new Set(prev).add(file.id))
+                        }
                       />
                     ) : (
                       <span>{file.file.name}</span>

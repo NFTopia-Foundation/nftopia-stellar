@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
+import { RemoteImage } from "@/components/image";
+import { IMAGE_DEFAULTS } from "@/lib/constants/imageDefaults";
 import { useTranslation } from "@/hooks/useTranslation";
 import { useWalletStore } from "@/stores/walletStore";
 import { useToast } from "@/lib/stores";
@@ -296,7 +298,11 @@ export default function AuctionDetailClient({
           <div className="space-y-4">
             <div className="relative aspect-square w-full rounded-2xl overflow-hidden bg-gray-900/50 border border-gray-800/50">
               {nft?.image ? (
-                <img src={nft.image} alt={nft.name} className="w-full h-full object-cover"
+                // LCP element of the page: load it eagerly at high priority.
+                <RemoteImage src={nft.image} alt={nft.name} fill priority
+                  sizes="(max-width: 1024px) 100vw, 50vw"
+                  quality={IMAGE_DEFAULTS.quality.detail}
+                  className="object-cover"
                   onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }} />
               ) : null}
               <div className="w-full h-full flex items-center justify-center text-gray-600 absolute inset-0 -z-10">
@@ -306,7 +312,9 @@ export default function AuctionDetailClient({
             {nft?.collection && (
               <div className="flex items-center gap-3 p-3 rounded-xl bg-gray-900/30 border border-gray-800/50">
                 {nft.collection.image ? (
-                  <img src={nft.collection.image} alt={nft.collection.name} className="w-10 h-10 rounded-full object-cover" />
+                  <RemoteImage src={nft.collection.image} alt={nft.collection.name} width={40} height={40}
+                    quality={IMAGE_DEFAULTS.quality.avatar}
+                    className="w-10 h-10 rounded-full object-cover" />
                 ) : (
                   <div className="w-10 h-10 rounded-full bg-purple-500/20 flex items-center justify-center">
                     <span className="text-sm font-bold text-purple-400">{nft.collection.symbol?.slice(0, 3) || "C"}</span>

@@ -9,6 +9,7 @@ import {
   type DragEvent,
 } from "react";
 import { ImagePlus, Redo2, Undo2 } from "lucide-react";
+import { RemoteImage } from "@/components/image";
 import { cn } from "@/lib/utils";
 
 const MAX_HISTORY = 5;
@@ -193,10 +194,12 @@ export function ImageUploadField({
         />
 
         {displayUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
+          // A blob: preview of the picked file, or the uploaded URL.
+          <RemoteImage
             src={displayUrl}
             alt=""
+            fill
+            sizes={aspect === "banner" ? "100vw" : "160px"}
             className="h-full w-full object-cover"
           />
         ) : (

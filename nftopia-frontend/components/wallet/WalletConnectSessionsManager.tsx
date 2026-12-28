@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Image from "next/image";
 import { Globe, ShieldAlert, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useWalletConnectSessions } from "@/hooks/useWalletConnectSessions";
@@ -34,6 +35,7 @@ function SessionRow({
   disconnecting: boolean;
   onRequestDisconnect: () => void;
 }) {
+  const [iconFailed, setIconFailed] = useState(false);
   return (
     <li
       data-testid="wc-session-row"
@@ -43,9 +45,21 @@ function SessionRow({
         className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-black/30"
         aria-hidden="true"
       >
-        {session.dappIcon ? (
-          // eslint-disable-next-line @next/next/no-img-element -- remote dApp-supplied icon, not under our control for next/image optimization
-          <img src={session.dappIcon} alt="" className="h-full w-full object-cover" />
+        {session.dappIcon && !iconFailed ? (
+          // The icon URL comes from the dApp's WalletConnect metadata, so its
+          // host is arbitrary: don't add it to remotePatterns or proxy it
+          // through the optimizer. Render it as-is at a fixed size and fall
+          // back to the globe icon if it fails to load.
+          <Image
+            src={session.dappIcon}
+            alt=""
+            width={40}
+            height={40}
+            unoptimized
+            referrerPolicy="no-referrer"
+            className="h-full w-full object-cover"
+            onError={() => setIconFailed(true)}
+          />
         ) : (
           <Globe className="h-5 w-5 text-purple-300" />
         )}

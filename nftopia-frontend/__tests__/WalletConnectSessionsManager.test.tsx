@@ -136,4 +136,13 @@ describe("WalletConnectSessionsManager", () => {
 
     await waitFor(() => expect(hook.disconnectAll).toHaveBeenCalledTimes(1));
   });
+
+  it("renders the dApp icon unoptimized and falls back to the globe icon on error", () => {
+    mockHook({ sessions: [session({ dappIcon: "https://dapp.example/icon.png" })] });
+    const { container } = render(<WalletConnectSessionsManager />);
+    const icon = container.querySelector('img[src="https://dapp.example/icon.png"]');
+    expect(icon).not.toBeNull();
+    fireEvent.error(icon!);
+    expect(container.querySelector("img")).toBeNull();
+  });
 });

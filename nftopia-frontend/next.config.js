@@ -1,3 +1,5 @@
+const { getRemoteImagePatterns } = require('./lib/images/remote-image-hosts');
+
 const withPWA = require('next-pwa')({
   dest: 'public',
   register: true,
@@ -69,13 +71,12 @@ const nextConfig = {
   // That Babel config now lives inline in jest.config.js, so Next never
   // detects Babel. See docs/nextjs-upgrade-plan.md.
   images: {
-    // `images.domains` is deprecated; remotePatterns is the supported
-    // replacement. Omitting `protocol`/`port` keeps the old domains
-    // behavior of matching any protocol and port for these hosts.
-    remotePatterns: [
-      { hostname: "localhost" },
-      { protocol: "https", hostname: "images.unsplash.com" },
-    ],
+    // localhost, Unsplash, and the IPFS/Arweave gateways NFT media is served
+    // from. The list lives in lib/images/remote-image-hosts.js so that
+    // components/image/RemoteImage.tsx can tell which URLs the optimizer
+    // accepts; set NEXT_PUBLIC_IPFS_GATEWAY_URL, NEXT_PUBLIC_ARWEAVE_GATEWAY_URL
+    // or NEXT_PUBLIC_IMAGE_REMOTE_HOSTS at build time to change it.
+    remotePatterns: getRemoteImagePatterns(),
     // Every `quality` value passed to next/image must be listed here
     // (Next 16 rejects others). Keep in sync with lib/constants/imageDefaults.ts.
     qualities: [75, 85, 90],
