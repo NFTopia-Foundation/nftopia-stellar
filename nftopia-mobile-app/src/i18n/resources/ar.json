@@ -321,5 +321,16 @@
     "emptyCollectionsMessage": "اضغط على القلب في أي مجموعة لحفظها هنا.",
     "browseCollections": "تصفح المجموعات",
     "nftCountLabel": "رموز"
+  },
+  "report": {
+    "action": "إبلاغ",
+    "reportProfile": "الإبلاغ عن الملف الشخصي",
+    "reportNft": "الإبلاغ عن الرمز",
+    "reportCollection": "الإبلاغ عن المجموعة",
+    "hiddenProfileTitle": "تم إخفاء الملف الشخصي",
+    "hiddenNftTitle": "تم إخفاء الرمز",
+    "hiddenCollectionTitle": "تم إخفاء المجموعة",
+    "hiddenDescription": "لقد اخترت إخفاء هذا المحتوى بعد الإبلاغ عنه.",
+    "goBack": "رجوع"
   }
 }

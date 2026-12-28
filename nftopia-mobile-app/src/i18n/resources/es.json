@@ -321,5 +321,16 @@
     "emptyCollectionsMessage": "Toca el corazón de una colección para guardarla aquí.",
     "browseCollections": "Explorar colecciones",
     "nftCountLabel": "NFTs"
+  },
+  "report": {
+    "action": "Reportar",
+    "reportProfile": "Reportar perfil",
+    "reportNft": "Reportar NFT",
+    "reportCollection": "Reportar colección",
+    "hiddenProfileTitle": "Perfil oculto",
+    "hiddenNftTitle": "NFT oculto",
+    "hiddenCollectionTitle": "Colección oculta",
+    "hiddenDescription": "Elegiste ocultar este contenido después de reportarlo.",
+    "goBack": "Volver"
   }
 }

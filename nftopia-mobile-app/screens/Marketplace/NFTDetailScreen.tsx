@@ -19,8 +19,12 @@ import { useNFTDetail } from '@/hooks/useNFTDetail';
 import { OptimizedImage } from '@/src/components/OptimizedImage';
 import { ImageGallery } from '@/src/components/ImageGallery';
 import { NFTDetailSkeleton } from '@/src/components/skeletons';
+import { useTranslation } from 'react-i18next';
 import { useRecentlyViewedStore } from '@/stores/recentlyViewedStore';
+import { useAuthStore } from '@/stores/authStore';
 import { FavoriteButton } from '@/components/ui/FavoriteButton';
+import ReportModal from '@/src/components/ReportModal';
+import { isContentHidden } from '@/src/services/moderation/report.service';
 
 type NFTDetailRouteProp = RouteProp<MainStackParamList, 'NFTDetail'>;
 type NavigationProp = NativeStackNavigationProp<MainStackParamList>;
@@ -29,15 +33,43 @@ export default function NFTDetailScreen() {
   const route = useRoute<NFTDetailRouteProp>();
   const navigation = useNavigation<NavigationProp>();
   const { nftId } = route.params;
+  const { t } = useTranslation();
+  const { user } = useAuthStore();
 
   const { nft, loading: isLoading, error, refetch } = useNFTDetail(nftId);
   const trackView = useRecentlyViewedStore((s) => s.trackView);
+  const [reportModalVisible, setReportModalVisible] = useState(false);
+  const [isHidden, setIsHidden] = useState(false);
 
   useEffect(() => {
     if (nft) {
       trackView(nft.id);
     }
   }, [nft, trackView]);
+
+  useEffect(() => {
+    let active = true;
+    setIsHidden(false);
+    setReportModalVisible(false);
+    isContentHidden('nft', nftId)
+      .then((hidden) => {
+        if (active) setIsHidden(hidden);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [nftId]);
+
+  const isOwnNft =
+    !!user &&
+    !!nft &&
+    (nft.ownerId === user.id ||
+      nft.owner?.id === user.id ||
+      nft.creatorId === user.id ||
+      nft.creator?.id === user.id ||
+      (!!user.walletAddress &&
+        (nft.owner?.address === user.walletAddress || nft.creator?.address === user.walletAddress)));
 
   const copyToClipboard = async (text: string, type: string) => {
     await Clipboard.setStringAsync(text);
@@ -52,6 +84,30 @@ export default function NFTDetailScreen() {
       </TouchableOpacity>
     </View>
   );
+
+  if (isHidden) {
+    return (
+      <View style={styles.container}>
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => navigation.goBack()} style={styles.headerBackButton}>
+            <Text style={styles.headerBackText}>←</Text>
+          </TouchableOpacity>
+        </View>
+        <View style={styles.centerContainer}>
+          <Text style={styles.hiddenTitle}>{t('report.hiddenNftTitle')}</Text>
+          <Text style={styles.hiddenDescription}>{t('report.hiddenDescription')}</Text>
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={() => navigation.goBack()}
+            accessibilityRole="button"
+            accessibilityLabel={t('report.goBack')}
+          >
+            <Text style={styles.backButtonText}>{t('report.goBack')}</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  }
 
   if (isLoading && !nft) {
     return (
@@ -88,7 +144,20 @@ export default function NFTDetailScreen() {
         <Text style={styles.headerTitle} numberOfLines={1}>
           {nft.name}
         </Text>
-        <FavoriteButton id={nft.id} kind="nft" size="md" testID="nft-detail-favorite" />
+        <View style={styles.headerActions}>
+          <FavoriteButton id={nft.id} kind="nft" size="md" testID="nft-detail-favorite" />
+          {!isOwnNft && (
+            <TouchableOpacity
+              style={styles.reportButton}
+              onPress={() => setReportModalVisible(true)}
+              accessibilityRole="button"
+              accessibilityLabel={t('report.reportNft')}
+              testID="nft-detail-report-button"
+            >
+              <Text style={styles.reportButtonText}>{t('report.action')}</Text>
+            </TouchableOpacity>
+          )}
+        </View>
       </View>
       
       <ScrollView
@@ -142,6 +211,18 @@ export default function NFTDetailScreen() {
           <TransferHistory events={nft.history} isLoading={isLoading} />
         </View>
       </ScrollView>
+
+      {!isOwnNft && (
+        <ReportModal
+          visible={reportModalVisible}
+          targetType="nft"
+          targetId={nft.id}
+          onClose={() => setReportModalVisible(false)}
+          onSubmitted={({ hideForMe }) => {
+            if (hideForMe) setIsHidden(true);
+          }}
+        />
+      )}
     </View>
   );
 }
@@ -173,6 +254,36 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: colors.text,
     flex: 1,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  reportButton: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    borderRadius: borderRadius.md,
+    backgroundColor: colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  reportButtonText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.textSecondary,
+  },
+  hiddenTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: colors.text,
+    marginBottom: spacing.xs,
+  },
+  hiddenDescription: {
+    fontSize: 14,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    marginBottom: spacing.lg,
   },
   scrollContent: {
     paddingBottom: spacing.xxl,

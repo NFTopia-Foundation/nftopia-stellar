@@ -10,9 +10,12 @@ import {
   Share,
   Linking,
 } from 'react-native';
+import { useTranslation } from 'react-i18next';
 import apiClient from '@/lib/api/sample';
 import { useAuthStore } from '@/stores/authStore';
 import { useSocialStore } from '@/stores/socialStore';
+import ReportModal from '@/src/components/ReportModal';
+import { isContentHidden } from '@/src/services/moderation/report.service';
 import { CreatorProfile, NFT, Collection, ActivityEvent } from '@/types';
 
 function FollowButton({ isFollowing, onPress }: { isFollowing: boolean; onPress: () => void }) {
@@ -32,6 +35,7 @@ type TabType = 'nfts' | 'collections' | 'activity';
 
 export default function CreatorProfileScreen({ route, navigation }: any) {
   const { userId } = route.params;
+  const { t } = useTranslation();
   const { user } = useAuthStore();
   const {
     isFollowing,
@@ -52,6 +56,8 @@ export default function CreatorProfileScreen({ route, navigation }: any) {
   const [activity, setActivity] = useState<ActivityEvent[]>([]);
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState<TabType>('nfts');
+  const [reportModalVisible, setReportModalVisible] = useState(false);
+  const [isHidden, setIsHidden] = useState(false);
 
   const followingState = isFollowing(userId);
   const counts = getFollowCounts(userId);
@@ -86,6 +92,20 @@ export default function CreatorProfileScreen({ route, navigation }: any) {
     fetchMutualFollowers(userId);
     fetchUserSocialActivity(userId);
     apiClient.trackEvent('creator_profile_view', { userId });
+  }, [userId]);
+
+  useEffect(() => {
+    let active = true;
+    setIsHidden(false);
+    setReportModalVisible(false);
+    isContentHidden('profile', userId)
+      .then((hidden) => {
+        if (active) setIsHidden(hidden);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [userId]);
 
   // Keep local activity state in sync with the store
@@ -123,8 +143,27 @@ export default function CreatorProfileScreen({ route, navigation }: any) {
     }
   };
 
-  const isOwnProfile = user?.id === userId;
+  const isOwnProfile =
+    !!user &&
+    (user.id === userId ||
+      (!!user.walletAddress && !!profile?.walletAddress && user.walletAddress === profile.walletAddress));
 
+  if (isHidden) {
+    return (
+      <View style={styles.hiddenContainer}>
+        <Text style={styles.hiddenTitle}>{t('report.hiddenProfileTitle')}</Text>
+        <Text style={styles.hiddenDescription}>{t('report.hiddenDescription')}</Text>
+        <TouchableOpacity
+          style={styles.hiddenBackButton}
+          onPress={() => navigation.goBack()}
+          accessibilityRole="button"
+          accessibilityLabel={t('report.goBack')}
+        >
+          <Text style={styles.hiddenBackText}>{t('report.goBack')}</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
 
   if (loading && !profile) {
     return (
@@ -165,6 +204,17 @@ export default function CreatorProfileScreen({ route, navigation }: any) {
           <TouchableOpacity style={styles.shareButton} onPress={handleShare}>
             <Text style={styles.shareIcon}>📤</Text>
           </TouchableOpacity>
+          {!isOwnProfile && (
+            <TouchableOpacity
+              style={styles.reportButton}
+              onPress={() => setReportModalVisible(true)}
+              accessibilityRole="button"
+              accessibilityLabel={t('report.reportProfile')}
+              testID="creator-profile-report-button"
+            >
+              <Text style={styles.reportButtonText}>{t('report.action')}</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </View>
 
@@ -311,6 +361,18 @@ export default function CreatorProfileScreen({ route, navigation }: any) {
           </View>
         ))}
       </View>
+
+      {!isOwnProfile && (
+        <ReportModal
+          visible={reportModalVisible}
+          targetType="profile"
+          targetId={userId}
+          onClose={() => setReportModalVisible(false)}
+          onSubmitted={({ hideForMe }) => {
+            if (hideForMe) setIsHidden(true);
+          }}
+        />
+      )}
     </ScrollView>
   );
 }
@@ -331,6 +393,13 @@ const styles = StyleSheet.create({
   followingText: { color: '#6C5CE7' },
   shareButton: { padding: 8 },
   shareIcon: { fontSize: 20 },
+  reportButton: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: '#F0F0F0' },
+  reportButtonText: { fontSize: 13, fontWeight: '600', color: '#666' },
+  hiddenContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 32, backgroundColor: '#F8F9FA' },
+  hiddenTitle: { fontSize: 18, fontWeight: '600', color: '#1A1A1A', marginBottom: 8 },
+  hiddenDescription: { fontSize: 14, color: '#666', textAlign: 'center', marginBottom: 20 },
+  hiddenBackButton: { backgroundColor: '#6C5CE7', paddingHorizontal: 24, paddingVertical: 12, borderRadius: 8 },
+  hiddenBackText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
   section: { padding: 16, paddingTop: 0 },
   bio: { fontSize: 14, color: '#666', lineHeight: 20 },
   statsRow: { flexDirection: 'row', backgroundColor: '#FFFFFF', margin: 16, borderRadius: 12, padding: 16 },
