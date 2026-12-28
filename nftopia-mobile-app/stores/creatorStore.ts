@@ -1,7 +1,9 @@
 import { create } from 'zustand';
-import { persist, PersistOptions } from 'zustand/middleware';
+import { persist, createJSONStorage, PersistOptions } from 'zustand/middleware';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { NFT, Collection, DashboardStats, ActivityEvent, Transaction } from '@/types';
 import apiClient from '@/lib/api/sample';
+import { clearAllPersistedData } from '@/src/utils/store.factory';
 
 interface CreatorStore {
   // Dashboard
@@ -36,6 +38,7 @@ interface CreatorStore {
   fetchEarnings: () => Promise<void>;
   fetchTransactions: () => Promise<void>;
   refreshAll: () => Promise<void>;
+  resetForLogout: () => Promise<void>;
 }
 
 export const useCreatorStore = create<CreatorStore>()(
@@ -132,9 +135,32 @@ export const useCreatorStore = create<CreatorStore>()(
           get().fetchTransactions(),
         ]);
       },
+
+      resetForLogout: async () => {
+        set({
+          stats: null,
+          activityFeed: [],
+          statsLoading: false,
+          statsError: null,
+          nfts: [],
+          nftsLoading: false,
+          nftsError: null,
+          collections: [],
+          collectionsLoading: false,
+          collectionsError: null,
+          totalEarnings: '0',
+          pendingEarnings: '0',
+          totalSales: 0,
+          transactions: [],
+          earningsLoading: false,
+          earningsError: null,
+        });
+        await clearAllPersistedData(['creator-storage']);
+      },
     }),
     {
       name: 'creator-storage',
+      storage: createJSONStorage(() => AsyncStorage),
       partialize: (state: CreatorStore) => ({
         stats: state.stats,
         nfts: state.nfts,

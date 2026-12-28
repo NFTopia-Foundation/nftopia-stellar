@@ -3,6 +3,7 @@ import { Notification, NotificationPreferences } from '@/types';
 import apiClient from '@/lib/api/sample';
 import { pushNotificationService } from '@/src/services/pushNotification.service';
 import { DEFAULT_QUIET_HOURS } from '@/src/utils/notificationSchedule';
+import { clearAllPersistedData } from '@/src/utils/store.factory';
 
 export const VERSION = 2;
 
@@ -36,6 +37,7 @@ interface NotificationStore {
   updatePreferences: (prefs: Partial<NotificationPreferences>) => Promise<void>;
   addNotification: (notification: Notification) => void;
   resetBadgeCount: () => Promise<void>;
+  resetForLogout: () => Promise<void>;
 }
 
 const initialState: NotificationStore = {
@@ -55,6 +57,7 @@ const initialState: NotificationStore = {
   updatePreferences: async () => {},
   addNotification: () => {},
   resetBadgeCount: async () => {},
+  resetForLogout: async () => {},
 };
 
 export const useNotificationStore = createStore<NotificationStore>({
@@ -173,6 +176,22 @@ export const useNotificationStore = createStore<NotificationStore>({
     resetBadgeCount: async () => {
       await pushNotificationService.resetBadgeCount();
       set({ unreadCount: 0 });
+    },
+
+    resetForLogout: async () => {
+      set({
+        notifications: [],
+        unreadCount: 0,
+        loading: false,
+        error: null,
+        hasMore: true,
+        page: 1,
+        preferences: { ...defaultPreferences },
+      });
+      await Promise.all([
+        clearAllPersistedData(['notification-storage']),
+        pushNotificationService.resetBadgeCount(),
+      ]);
     },
   }),
   persist: {

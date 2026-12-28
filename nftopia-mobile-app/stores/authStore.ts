@@ -4,6 +4,8 @@ import { Wallet } from '@/src/services/stellar/types';
 import { walletAuthService } from '@/src/services/auth/walletAuth.service';
 import { tokenStorage } from '@/src/services/auth/tokenStorage';
 import { useWalletStore } from '@/stores/walletStore';
+import { resetUserStores } from '@/stores/resetUserStores';
+import { clearAllPersistedData } from '@/src/utils/store.factory';
 
 export const VERSION = 3;
 
@@ -164,11 +166,10 @@ export const useAuthStore = createStore<AuthStore>({
             isLocked: get().appLockEnabled,
           });
         } else {
-          await tokenStorage.clearTokens();
-          useWalletStore.getState().disconnectWallet();
-          set({ isAuthenticated: false, user: null, wallet: null, sessionExpiryTime: null });
+          await get().logout();
         }
       } catch (error) {
+        await get().logout();
         set({
           error: error instanceof Error ? error.message : 'Failed to restore session',
           isAuthenticated: false,
@@ -221,42 +222,33 @@ export const useAuthStore = createStore<AuthStore>({
     logout: async () => {
       sessionGeneration++;
       clearTimeout(refreshTimer);
+      set({ loading: true });
       try {
-        set({ loading: true });
-        // The auth session (tokens) and the wallet *connection* are
-        // cleared here — the wallet's keys stay on device (via the
-        // separate wallet store's `disconnectWallet`, not `clearWallets`)
-        // so the user can sign back in without re-entering their secret
-        // key or recovery phrase.
         await tokenStorage.clearTokens();
-        useWalletStore.getState().disconnectWallet();
-        // Clear persisted assistant chat history on sign-out to prevent exposure across accounts.
-        // Dynamic import avoids circular dependency (authStore -> assistantStore -> aiChat.service -> sample -> authStore).
-        try {
-          const { useAssistantStore } = await import('@/stores/assistantStore');
-          useAssistantStore.getState().clearConversation();
-        } catch {
-          // Ignore if assistantStore is unavailable
-        }
       } catch (error) {
-        set({
-          error: error instanceof Error ? error.message : 'Failed to logout',
-        });
-      } finally {
-        set({
-          user: null,
-          wallet: null,
-          isAuthenticated: false,
-          isCreator: false,
-          loading: false,
-          error: null,
-          sessionExpiryTime: null,
-          showExpiryWarning: false,
-          isLocked: false,
-          failedUnlockAttempts: 0,
-          lockoutUntil: null,
-        });
+        set({ error: error instanceof Error ? error.message : 'Failed to logout' });
       }
+      try {
+        useWalletStore.getState().disconnectWallet();
+      } catch (error) {
+        console.error('[Auth] Failed to disconnect wallet:', error);
+      }
+      await resetUserStores();
+      await clearAllPersistedData(['auth-storage']);
+      set({
+        user: null,
+        wallet: null,
+        isAuthenticated: false,
+        isCreator: false,
+        lastLogin: null,
+        loading: false,
+        error: null,
+        sessionExpiryTime: null,
+        showExpiryWarning: false,
+        isLocked: false,
+        failedUnlockAttempts: 0,
+        lockoutUntil: null,
+      });
     },
 
     // Session timeout / app-lock actions

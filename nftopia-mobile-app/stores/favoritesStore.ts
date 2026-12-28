@@ -1,4 +1,4 @@
-import { createStore } from '@/src/utils/store.factory';
+import { createStore, clearAllPersistedData } from '@/src/utils/store.factory';
 
 export const VERSION = 1;
 
@@ -26,6 +26,7 @@ interface FavoritesStore {
   clearRecentSearches: () => void;
   clearAll: () => void;
   setLoading: (loading: boolean) => void;
+  resetForLogout: () => Promise<void>;
 }
 
 const initialState: FavoritesStore = {
@@ -52,6 +53,7 @@ const initialState: FavoritesStore = {
   clearRecentSearches: () => {},
   clearAll: () => {},
   setLoading: () => {},
+  resetForLogout: async () => {},
 };
 
 export const useFavoritesStore = createStore<FavoritesStore>({
@@ -166,6 +168,11 @@ export const useFavoritesStore = createStore<FavoritesStore>({
 
     setLoading: (isLoading: boolean) => {
       set({ isLoading });
+    },
+
+    resetForLogout: async () => {
+      set({ favorites: [], favoriteCollections: [], watchlist: [], recentSearches: [], isLoading: false });
+      await clearAllPersistedData(['favorites-storage']);
     },
   }),
   persist: {

@@ -154,4 +154,22 @@ describe('useOfflineStore', () => {
     expect(useOfflineStore.getState().cachedData.favorites).toEqual(['nft-restored']);
     expect(useOfflineStore.getState().lastSync).toBe('2026-01-01T00:00:00.000Z');
   });
+
+  it('drops User A writes on logout and never replays them for a later account', async () => {
+    await useOfflineStore.getState().setOnlineStatus(false);
+    queueMint('user-a-write');
+    await flushPersistence();
+    expect(await AsyncStorage.getItem('offline-storage')).not.toBeNull();
+
+    await useOfflineStore.getState().resetForLogout();
+    await flushPersistence();
+
+    expect(useOfflineStore.getState().queue).toEqual([]);
+    expect(useOfflineStore.getState().cachedData).toEqual(emptyCachedData);
+    expect(await AsyncStorage.getItem('offline-storage')).toBeNull();
+
+    await useOfflineStore.getState().setOnlineStatus(true);
+    await useOfflineStore.getState().processQueue();
+    expect(mockMintNft).not.toHaveBeenCalled();
+  });
 });

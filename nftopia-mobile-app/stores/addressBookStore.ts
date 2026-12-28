@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { StrKey } from 'stellar-sdk';
+import { clearAllPersistedData } from '@/src/utils/store.factory';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -96,6 +97,7 @@ export interface AddressBookActions {
   exportData: () => string;
   importData: (json: string) => OperationResult & { count?: number };
   clearAll: () => void;
+  resetForLogout: () => Promise<void>;
 }
 
 export type AddressBookStore = AddressBookState & AddressBookActions;
@@ -325,6 +327,11 @@ export const useAddressBookStore = create<AddressBookStore>()(
 
       clearAll: () => {
         set({ entries: [], recentRecipients: [] });
+      },
+
+      resetForLogout: async () => {
+        set({ entries: [], recentRecipients: [] });
+        await clearAllPersistedData(['address-book-storage']);
       },
     }),
     {

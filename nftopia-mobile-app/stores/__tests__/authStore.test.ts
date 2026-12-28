@@ -63,6 +63,33 @@ jest.mock('@/stores/walletStore', () => ({
   useWalletStore: { getState: () => ({ disconnectWallet: mockDisconnectWallet }) },
 }));
 
+jest.mock('@/lib/api/sample', () => ({ __esModule: true, default: {} }));
+jest.mock('@/src/analytics/analytics.service', () => ({
+  analyticsService: { track: jest.fn() },
+}));
+jest.mock('@/src/services/pushNotification.service', () => ({
+  pushNotificationService: {
+    updateBadgeCount: jest.fn().mockResolvedValue(undefined),
+    resetBadgeCount: jest.fn().mockResolvedValue(undefined),
+  },
+}));
+
+jest.mock('../assistantStore', () => {
+  const state: { messages: unknown[] } = { messages: [] };
+  return {
+    useAssistantStore: {
+      getState: () => ({
+        messages: state.messages,
+        resetForLogout: async () => {
+          state.messages = [];
+          await require('@react-native-async-storage/async-storage').removeItem('assistant-storage');
+        },
+      }),
+      setState: (partial: Partial<typeof state>) => Object.assign(state, partial),
+    },
+  };
+});
+
 // ── Imports (after mocks) ─────────────────────────────────────────────────────
 
 import { Keypair } from 'stellar-sdk';
@@ -71,6 +98,16 @@ import { walletAuthService } from '@/src/services/auth/walletAuth.service';
 import { tokenStorage } from '@/src/services/auth/tokenStorage';
 import { AuthResponse } from '@/src/services/auth/types';
 import { Wallet } from '@/src/services/stellar/types';
+import { useCreatorStore } from '../creatorStore';
+import { useSearchStore } from '../searchStore';
+import { useAuctionStore } from '../auctionStore';
+import { useAddressBookStore } from '../addressBookStore';
+import { useOfflineStore } from '../offlineStore';
+import { useNotificationStore } from '../notificationStore';
+import { useAssistantStore } from '../assistantStore';
+import { useFavoritesStore } from '../favoritesStore';
+import { useRecentlyViewedStore } from '../recentlyViewedStore';
+import { useSocialStore } from '../socialStore';
 
 const mockWalletAuthService = walletAuthService as jest.Mocked<typeof walletAuthService>;
 
@@ -273,6 +310,49 @@ describe('useAuthStore (top-level)', () => {
       expect(getStore().failedUnlockAttempts).toBe(0);
       expect(getStore().lockoutUntil).toBeNull();
     });
+
+    it('clears every account store before a different user signs in', async () => {
+      useAuthStore.getState().setUser({ id: 'user-a', email: 'a@example.com' });
+      useCreatorStore.setState({ nfts: [{ id: 'nft-a' } as any], totalEarnings: '500' });
+      useSearchStore.setState({ recentSearches: ['user-a query'] });
+      useAuctionStore.setState({ watchedAuctions: ['auction-a'] });
+      useAddressBookStore.setState({ entries: [{ id: 'contact-a' } as any] });
+      useOfflineStore.getState().addToQueue({ action: 'mint_nft', payload: { id: 'nft-a' } });
+      useNotificationStore.setState({ notifications: [{ id: 'notification-a' } as any], unreadCount: 1 });
+      useAssistantStore.setState({ messages: [{ id: 'message-a', role: 'user', content: 'A secret', createdAt: 1 }] });
+      useFavoritesStore.setState({ favorites: ['nft-a'] });
+      useRecentlyViewedStore.setState({ items: [{ nftId: 'nft-a', viewedAt: 1 }] });
+      useSocialStore.setState({ followingMap: { 'creator-a': true } });
+
+      await getStore().logout();
+      useAuthStore.getState().setUser({ id: 'user-b', email: 'b@example.com' });
+
+      expect(getStore().user?.id).toBe('user-b');
+      expect(useCreatorStore.getState()).toMatchObject({ nfts: [], totalEarnings: '0' });
+      expect(useSearchStore.getState().recentSearches).toEqual([]);
+      expect(useAuctionStore.getState().watchedAuctions).toEqual([]);
+      expect(useAddressBookStore.getState().entries).toEqual([]);
+      expect(useOfflineStore.getState().queue).toEqual([]);
+      expect(useNotificationStore.getState().notifications).toEqual([]);
+      expect(useNotificationStore.getState().unreadCount).toBe(0);
+      expect(useAssistantStore.getState().messages).toEqual([]);
+      expect(useFavoritesStore.getState().favorites).toEqual([]);
+      expect(useRecentlyViewedStore.getState().items).toEqual([]);
+      expect(useSocialStore.getState().followingMap).toEqual({});
+
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      [
+        'creator-storage',
+        'search-storage',
+        'auction-storage',
+        'address-book-storage',
+        'offline-storage',
+        'notification-storage',
+        'assistant-storage',
+        'favorites-storage',
+        'recently-viewed-storage',
+      ].forEach((key) => expect(asyncStorageStore[key]).toBeUndefined());
+    });
   });
 
   describe('initializeAuth', () => {
@@ -281,6 +361,21 @@ describe('useAuthStore (top-level)', () => {
 
       expect(getStore().isAuthenticated).toBe(false);
       expect(getStore().isCheckingAuth).toBe(false);
+    });
+
+    it('resets account stores when no valid session can be restored', async () => {
+      useAuthStore.setState({
+        user: { id: 'expired-user', email: 'expired@example.com' },
+        isAuthenticated: true,
+      });
+      useSearchStore.setState({ recentSearches: ['private search'] });
+      useOfflineStore.getState().addToQueue({ action: 'mint_nft', payload: { id: 'private-nft' } });
+
+      await getStore().initializeAuth();
+
+      expect(getStore().user).toBeNull();
+      expect(useSearchStore.getState().recentSearches).toEqual([]);
+      expect(useOfflineStore.getState().queue).toEqual([]);
     });
 
     it('sets isAuthenticated true when a non-expired access token is stored', async () => {

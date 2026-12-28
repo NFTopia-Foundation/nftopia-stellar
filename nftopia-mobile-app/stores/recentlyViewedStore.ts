@@ -1,4 +1,4 @@
-import { createStore } from '@/src/utils/store.factory';
+import { createStore, clearAllPersistedData } from '@/src/utils/store.factory';
 
 export const VERSION = 1;
 
@@ -15,6 +15,7 @@ interface RecentlyViewedStore {
 
   trackView: (nftId: string) => void;
   clearHistory: () => void;
+  resetForLogout: () => Promise<void>;
 }
 
 const initialState: RecentlyViewedStore = {
@@ -22,6 +23,7 @@ const initialState: RecentlyViewedStore = {
 
   trackView: () => {},
   clearHistory: () => {},
+  resetForLogout: async () => {},
 };
 
 export const useRecentlyViewedStore = createStore<RecentlyViewedStore>({
@@ -45,6 +47,11 @@ export const useRecentlyViewedStore = createStore<RecentlyViewedStore>({
 
     clearHistory: () => {
       set({ items: [] });
+    },
+
+    resetForLogout: async () => {
+      set({ items: [] });
+      await clearAllPersistedData(['recently-viewed-storage']);
     },
   }),
   persist: {
