@@ -1,13 +1,25 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { gsap } from "gsap";
+
+function prefersReducedMotion(): boolean {
+  if (typeof window === "undefined") return true;
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
 
 export function CircuitBackground() {
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!containerRef.current) return;
+    if (prefersReducedMotion()) return;
+
+    let cancelled = false;
+    const cleanups: Array<() => void> = [];
+
+    void (async () => {
+      const { gsap } = await import("gsap");
+      if (cancelled || !containerRef.current) return;
 
     const container = containerRef.current;
     const width = window.innerWidth;
@@ -197,9 +209,12 @@ export function CircuitBackground() {
     };
 
     window.addEventListener("resize", handleResize);
+    cleanups.push(() => window.removeEventListener("resize", handleResize));
+    })();
 
     return () => {
-      window.removeEventListener("resize", handleResize);
+      cancelled = true;
+      cleanups.forEach((fn) => fn());
     };
   }, []);
 

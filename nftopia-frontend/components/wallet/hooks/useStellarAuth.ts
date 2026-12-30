@@ -1,5 +1,6 @@
 "use client";
 
+import { setAccessToken } from "@/lib/auth/tokens";
 import { useState, useCallback } from "react";
 import { WalletProvider } from "@/types/stellar";
 import { requestAuthChallenge, buildSignMessage } from "@/lib/stellar/auth/nonce";
@@ -54,9 +55,7 @@ export function useStellarAuth() {
         });
 
         // 4. Persist token
-        if (typeof window !== "undefined") {
-          localStorage.setItem("auth_token", result.token);
-        }
+        setAccessToken(result.token);
 
         onSuccess?.(result.token);
         setState({ loading: false, error: null });

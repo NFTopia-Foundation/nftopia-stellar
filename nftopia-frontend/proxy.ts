@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { buildCsp } = require("./lib/security/csp");
 
-const locales = ["en", "fr", "es", "de"]; 
+const locales = ["en", "fr", "es", "de"];
 const defaultLocale = "en";
 
 function getLocale(request: NextRequest): string {
@@ -58,7 +60,23 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(newUrl);
   }
 
-  const response = NextResponse.next();
+  // A per-request nonce lets script-src drop 'unsafe-inline' (#825) while
+  // still allowing the inline <script> tags the App Router streams RSC
+  // payloads through. Setting it on the *request* headers (not just the
+  // response) is what lets Next.js discover it during rendering and apply
+  // it automatically to the scripts it generates.
+  const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
+  const csp = buildCsp(nonce);
+  const cspHeaderName =
+    process.env.CSP_REPORT_ONLY === "true"
+      ? "Content-Security-Policy-Report-Only"
+      : "Content-Security-Policy";
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-nonce", nonce);
+  requestHeaders.set(cspHeaderName, csp);
+
+  const response = NextResponse.next({ request: { headers: requestHeaders } });
+  response.headers.set(cspHeaderName, csp);
   response.cookies.set("NEXT_LOCALE", locale, {
     path: "/",
     maxAge: 60 * 60 * 24 * 365,

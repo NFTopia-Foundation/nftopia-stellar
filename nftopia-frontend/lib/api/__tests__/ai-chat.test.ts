@@ -9,6 +9,7 @@ import {
   streamAiChat,
 } from "@/lib/api/ai-chat";
 import { API_CONFIG } from "@/lib/config";
+import { setAccessToken } from "@/lib/auth/tokens";
 
 describe("ai-chat API client", () => {
   const originalFetch = global.fetch;
@@ -17,6 +18,7 @@ describe("ai-chat API client", () => {
     jest.clearAllMocks();
     global.fetch = jest.fn();
     localStorage.clear();
+    setAccessToken(null);
   });
 
   afterAll(() => {
@@ -110,8 +112,8 @@ describe("ai-chat API client", () => {
   });
 
   describe("fetchAiChatSessions", () => {
-    it("fetches session summaries with bearer token from localStorage", async () => {
-      localStorage.setItem("access_token", "test-token-123");
+    it("fetches session summaries with bearer token from the in-memory access token", async () => {
+      setAccessToken("test-token-123");
       const mockSessions = [
         {
           id: "session-1",

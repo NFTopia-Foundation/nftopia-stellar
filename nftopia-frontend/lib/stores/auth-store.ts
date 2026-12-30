@@ -8,6 +8,7 @@ import { fetchWithAuth } from "@/lib/api/fetchWithAuth";
 import { AppApiError, normalizeApiError } from "@/utils/fetchUtils";
 import { NextRouter } from "next/router";
 import { buildLocalizedRoute } from "../routing";
+import { setAccessToken, getAccessToken, clearTokens, clearLegacyTokenStorage } from "@/lib/auth/tokens";
 
 const initialState = {
   user: null,
@@ -17,6 +18,10 @@ const initialState = {
   accessToken: null,
   refreshTokenValue: null,
 };
+
+if (typeof window !== "undefined") {
+  clearLegacyTokenStorage();
+}
 
 export const useAuthStore = create<any>()(
   devtools(
@@ -48,13 +53,10 @@ export const useAuthStore = create<any>()(
 
           const result = await res.json();
           const { access_token, refresh_token, user } = result.data.data;
+          setAccessToken(access_token);
           if (typeof window !== "undefined") {
             sessionStorage.removeItem("auth-user");
-            sessionStorage.removeItem("access_token");
-            sessionStorage.removeItem("refresh_token");
             localStorage.setItem("auth-user", JSON.stringify({ data: user }));
-            localStorage.setItem("access_token", access_token);
-            localStorage.setItem("refresh_token", refresh_token);
           }
           set({
             user,
@@ -62,7 +64,8 @@ export const useAuthStore = create<any>()(
             loading: false,
             error: null,
             accessToken: access_token,
-            refreshTokenValue: refresh_token,
+            refreshTokenValue: null, // refresh lives in HttpOnly cookie
+
           });
         } catch (error) {
           const normalized = await normalizeApiError(error);
@@ -92,6 +95,7 @@ export const useAuthStore = create<any>()(
 
           const result = await res.json();
           const { access_token, refresh_token, user } = result.data.data;
+          setAccessToken(access_token);
           
           if (typeof window !== "undefined") {
             const storage = rememberMe ? localStorage : sessionStorage;
@@ -101,8 +105,6 @@ export const useAuthStore = create<any>()(
             otherStorage.removeItem("refresh_token");
 
             storage.setItem("auth-user", JSON.stringify({ data: user }));
-            storage.setItem("access_token", access_token);
-            storage.setItem("refresh_token", refresh_token);
           }
           
           set({
@@ -111,7 +113,8 @@ export const useAuthStore = create<any>()(
             loading: false,
             error: null,
             accessToken: access_token,
-            refreshTokenValue: refresh_token,
+            refreshTokenValue: null, // refresh lives in HttpOnly cookie
+
           });
         } catch (error) {
           const normalized = await normalizeApiError(error);
@@ -188,13 +191,10 @@ export const useAuthStore = create<any>()(
           }
           const result = await res.json();
           const { access_token, refresh_token, user } = result.data.data;
+          setAccessToken(access_token);
           if (typeof window !== "undefined") {
             sessionStorage.removeItem("auth-user");
-            sessionStorage.removeItem("access_token");
-            sessionStorage.removeItem("refresh_token");
             localStorage.setItem("auth-user", JSON.stringify({ data: user }));
-            localStorage.setItem("access_token", access_token);
-            localStorage.setItem("refresh_token", refresh_token);
           }
           set({
             user,
@@ -202,7 +202,8 @@ export const useAuthStore = create<any>()(
             loading: false,
             error: null,
             accessToken: access_token,
-            refreshTokenValue: refresh_token,
+            refreshTokenValue: null, // refresh lives in HttpOnly cookie
+
           });
         } catch (error) {
           const normalized = await normalizeApiError(error);
@@ -214,33 +215,24 @@ export const useAuthStore = create<any>()(
       refreshToken: async () => {
         set({ loading: true, error: null });
         try {
-          const refreshToken = typeof window !== "undefined"
-            ? (localStorage.getItem("refresh_token") || sessionStorage.getItem("refresh_token"))
-            : null;
-          if (!refreshToken) throw new Error("No refresh token available");
+          // Refresh token lives in an HttpOnly cookie; the browser attaches
+          // it automatically via `credentials: "include"` (#824).
           const res = await fetch(`${API_CONFIG.baseUrl}/auth/refresh`, {
             method: "POST",
             credentials: "include",
             headers: {
               "Content-Type": "application/json",
             },
-            body: JSON.stringify({ refreshToken }),
           });
           if (!res.ok) {
             throw new Error("Failed to refresh token");
           }
           const result = await res.json();
           const { access_token, refresh_token, user } = result.data.data;
+          setAccessToken(access_token);
           if (typeof window !== "undefined") {
-            const storage = localStorage.getItem("refresh_token") ? localStorage : sessionStorage;
-            const otherStorage = localStorage.getItem("refresh_token") ? sessionStorage : localStorage;
-            otherStorage.removeItem("auth-user");
-            otherStorage.removeItem("access_token");
-            otherStorage.removeItem("refresh_token");
-
-            storage.setItem("auth-user", JSON.stringify({ data: user }));
-            storage.setItem("access_token", access_token);
-            storage.setItem("refresh_token", refresh_token);
+            sessionStorage.removeItem("auth-user");
+            localStorage.setItem("auth-user", JSON.stringify({ data: user }));
           }
           set({
             user,
@@ -248,7 +240,8 @@ export const useAuthStore = create<any>()(
             loading: false,
             error: null,
             accessToken: access_token,
-            refreshTokenValue: refresh_token,
+            refreshTokenValue: null, // refresh lives in HttpOnly cookie
+
           });
           return access_token;
         } catch (error) {
@@ -260,7 +253,7 @@ export const useAuthStore = create<any>()(
 
       isAccessTokenExpired: () => {
         if (typeof window === "undefined") return true;
-        const token = localStorage.getItem("access_token") || sessionStorage.getItem("access_token");
+        const token = getAccessToken();
         if (!token) return true;
         try {
           const payload = JSON.parse(atob(token.split(".")[1]));
@@ -492,11 +485,7 @@ export const useAuthStore = create<any>()(
 
           if (typeof window !== "undefined") {
             localStorage.removeItem("auth-user");
-            localStorage.removeItem("access_token");
-            localStorage.removeItem("refresh_token");
             sessionStorage.removeItem("auth-user");
-            sessionStorage.removeItem("access_token");
-            sessionStorage.removeItem("refresh_token");
           }
 
           const csrfToken = await getCookie();
@@ -543,11 +532,7 @@ export const useAuthStore = create<any>()(
           });
           if (typeof window !== "undefined") {
             localStorage.removeItem("auth-user");
-            localStorage.removeItem("access_token");
-            localStorage.removeItem("refresh_token");
             sessionStorage.removeItem("auth-user");
-            sessionStorage.removeItem("access_token");
-            sessionStorage.removeItem("refresh_token");
             const getCookieValue = (name: string) => {
               const value = `; ${document.cookie}`;
               const parts = value.split(`; ${name}=`);

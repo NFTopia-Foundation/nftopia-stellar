@@ -1,4 +1,5 @@
 "use client";
+import { getAccessToken, setAccessToken } from "@/lib/auth/tokens";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import {
@@ -50,7 +51,7 @@ export default function ProfilePage() {
   const getCurrentUser = useAuthStore((state) => state.getCurrentUser);
 
   const token =
-    typeof window !== "undefined" ? localStorage.getItem("auth_token") : null;
+    typeof window !== "undefined" ? getAccessToken() : null;
 
   const { connected, address, provider, network, disconnect } =
     useStellarWallet();

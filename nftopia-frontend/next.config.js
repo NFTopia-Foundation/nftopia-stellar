@@ -1,4 +1,5 @@
 const { getRemoteImagePatterns } = require('./lib/images/remote-image-hosts');
+const { buildCsp } = require('./lib/security/csp');
 
 const withPWA = require('next-pwa')({
   dest: 'public',
@@ -86,18 +87,35 @@ const nextConfig = {
     dangerouslyAllowLocalIP: process.env.NODE_ENV !== "production",
   },
   async headers() {
+    // #825: CSP + complementary security headers.
+    //
+    // proxy.ts sets the real, enforced Content-Security-Policy per request
+    // with a nonce (CSP_REPORT_ONLY=true switches *that* one to Report-Only
+    // while tuning violations). This static baseline has no nonce — one
+    // isn't available at build/start time — so it is always shipped as
+    // Report-Only: a blocking policy without a nonce would reject every
+    // inline script the App Router streams RSC payloads through, and two
+    // enforced CSP headers are evaluated as their intersection, so this one
+    // would also block scripts the nonced header explicitly allows.
+    const cspValue = buildCsp();
+    const cspHeader = "Content-Security-Policy-Report-Only";
+
     return [
       {
         source: "/(.*)",
         headers: [
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           {
-            key: "X-Frame-Options",
-            value: "DENY",
+            key: "Permissions-Policy",
+            value: "camera=(), microphone=(), geolocation=(), payment=()",
           },
           {
-            key: "X-Content-Type-Options",
-            value: "nosniff",
+            key: "Strict-Transport-Security",
+            value: "max-age=63072000; includeSubDomains; preload",
           },
+          { key: cspHeader, value: cspValue },
         ],
       },
     ];

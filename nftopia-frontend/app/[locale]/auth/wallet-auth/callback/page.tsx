@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Loader2, CheckCircle2, XCircle } from "lucide-react";
 import { useTranslation } from "@/hooks/useTranslation";
+import { setAccessToken } from "@/lib/auth/tokens";
 
 type CallbackStatus = "processing" | "success" | "error";
 
@@ -43,7 +44,7 @@ export default function WalletAuthCallbackPage() {
     if (token) {
       // Persist the token from the redirect
       if (typeof window !== "undefined") {
-        localStorage.setItem("auth_token", token);
+        setAccessToken(token);
       }
 
       setStatus("success");

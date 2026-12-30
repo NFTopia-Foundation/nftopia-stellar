@@ -1,6 +1,11 @@
 "use client";
 
-import LottiePlayer from "@/components/animations/LottiePlayer";
+import dynamic from "next/dynamic";
+
+const LottiePlayer = dynamic(
+  () => import("@/components/animations/LottiePlayer"),
+  { ssr: false, loading: () => null },
+);
 import Link from "next/link";
 import { useMobile } from "@/hooks";
 import { Button } from "@/components/ui/button";

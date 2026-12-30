@@ -1,3 +1,4 @@
+import { getAccessToken } from "@/lib/auth/tokens";
 import { useAuthStore } from "@/lib/stores/auth-store";
 import { parseResponseError, normalizeApiError } from "@/utils/fetchUtils";
 
@@ -18,11 +19,11 @@ export async function fetchWithAuth(
 ): Promise<Response> {
   const accessToken =
     typeof window !== "undefined"
-      ? (localStorage.getItem("access_token") || sessionStorage.getItem("access_token"))
+      ? (getAccessToken())
       : null;
   const refreshToken =
     typeof window !== "undefined"
-      ? (localStorage.getItem("refresh_token") || sessionStorage.getItem("refresh_token"))
+      ? (null /* refresh cookie via credentials */)
       : null;
 
   const headers = new Headers(init?.headers || {});
@@ -71,7 +72,7 @@ export async function fetchWithAuth(
 
         const newAccessToken =
           typeof window !== "undefined"
-            ? (localStorage.getItem("access_token") || sessionStorage.getItem("access_token"))
+            ? (getAccessToken())
             : null;
         if (newAccessToken) {
           headers.set("Authorization", `Bearer ${newAccessToken}`);
