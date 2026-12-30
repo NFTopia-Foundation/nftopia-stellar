@@ -1,4 +1,4 @@
-import { getAccessToken, setAccessToken } from "@/lib/auth/tokens";
+import { getAccessToken } from "@/lib/auth/tokens";
 import { API_CONFIG } from "@/lib/config";
 
 export type AiChatRequest = {
@@ -36,11 +36,6 @@ export type AiChatStreamHandlers = {
   onText?: (text: string) => void;
   onToolCall?: (name: string) => void;
 };
-
-function getAccessToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return getAccessToken() || sessionStorage.getItem("access_token");
-}
 
 /**
  * Thrown when the backend rejects a chat request because the caller's

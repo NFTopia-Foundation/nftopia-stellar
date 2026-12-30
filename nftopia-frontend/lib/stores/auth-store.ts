@@ -215,16 +215,14 @@ export const useAuthStore = create<any>()(
       refreshToken: async () => {
         set({ loading: true, error: null });
         try {
-          const refreshToken = typeof window !== "undefined"
-            : null;
-          if (!refreshToken) throw new Error("No refresh token available");
+          // Refresh token lives in an HttpOnly cookie; the browser attaches
+          // it automatically via `credentials: "include"` (#824).
           const res = await fetch(`${API_CONFIG.baseUrl}/auth/refresh`, {
             method: "POST",
             credentials: "include",
             headers: {
               "Content-Type": "application/json",
             },
-            body: JSON.stringify({ refreshToken }),
           });
           if (!res.ok) {
             throw new Error("Failed to refresh token");
@@ -233,11 +231,8 @@ export const useAuthStore = create<any>()(
           const { access_token, refresh_token, user } = result.data.data;
           setAccessToken(access_token);
           if (typeof window !== "undefined") {
-            otherStorage.removeItem("auth-user");
-            otherStorage.removeItem("access_token");
-            otherStorage.removeItem("refresh_token");
-
-            storage.setItem("auth-user", JSON.stringify({ data: user }));
+            sessionStorage.removeItem("auth-user");
+            localStorage.setItem("auth-user", JSON.stringify({ data: user }));
           }
           set({
             user,
@@ -258,6 +253,7 @@ export const useAuthStore = create<any>()(
 
       isAccessTokenExpired: () => {
         if (typeof window === "undefined") return true;
+        const token = getAccessToken();
         if (!token) return true;
         try {
           const payload = JSON.parse(atob(token.split(".")[1]));
