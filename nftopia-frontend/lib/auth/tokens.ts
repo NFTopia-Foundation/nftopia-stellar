@@ -5,7 +5,8 @@
  * Refresh token: HttpOnly cookie set by the backend; the browser sends it with
  * `credentials: "include"`. This module never reads refresh from storage.
  *
- * Legacy `localStorage` / `sessionStorage` keys are cleared once on load.
+ * Legacy `localStorage` / `sessionStorage` keys are cleared on every call,
+ * so nothing can resurrect them behind this module's back.
  */
 
 const LEGACY_KEYS = [
@@ -15,12 +16,10 @@ const LEGACY_KEYS = [
 ] as const;
 
 let memoryAccessToken: string | null = null;
-let migrated = false;
 
-/** One-time clear of legacy token keys from web storage. */
+/** Clear legacy token keys from web storage. */
 export function clearLegacyTokenStorage(): void {
-  if (typeof window === "undefined" || migrated) return;
-  migrated = true;
+  if (typeof window === "undefined") return;
   try {
     for (const key of LEGACY_KEYS) {
       window.localStorage.removeItem(key);
