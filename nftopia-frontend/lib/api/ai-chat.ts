@@ -1,3 +1,4 @@
+import { getAccessToken, setAccessToken } from "@/lib/auth/tokens";
 import { API_CONFIG } from "@/lib/config";
 
 export type AiChatRequest = {
@@ -38,7 +39,7 @@ export type AiChatStreamHandlers = {
 
 function getAccessToken(): string | null {
   if (typeof window === "undefined") return null;
-  return localStorage.getItem("access_token") || sessionStorage.getItem("access_token");
+  return getAccessToken() || sessionStorage.getItem("access_token");
 }
 
 /**

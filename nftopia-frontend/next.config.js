@@ -86,18 +86,30 @@ const nextConfig = {
     dangerouslyAllowLocalIP: process.env.NODE_ENV !== "production",
   },
   async headers() {
+    // #825: CSP + complementary security headers.
+    // Set CSP_REPORT_ONLY=true to ship Report-Only while tuning violations.
+    const reportOnly = process.env.CSP_REPORT_ONLY === "true";
+    const cspValue = `default-src 'self'; script-src 'self' 'unsafe-eval' https://*.posthog.com https://www.gstatic.com https://*.firebaseio.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https: https://*.ipfs.io https://ipfs.io https://arweave.net https://*.arweave.net; font-src 'self' https://fonts.gstatic.com data:; connect-src 'self' https: wss: https://*.posthog.com https://horizon.stellar.org https://horizon-testnet.stellar.org https://soroban-testnet.stellar.org https://mainnet.sorobanrpc.com https://*.walletconnect.com wss://*.walletconnect.com; frame-src 'self' https://*.walletconnect.com https://albedo.link; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'`;
+    const cspHeader = reportOnly
+      ? "Content-Security-Policy-Report-Only"
+      : "Content-Security-Policy";
+
     return [
       {
         source: "/(.*)",
         headers: [
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           {
-            key: "X-Frame-Options",
-            value: "DENY",
+            key: "Permissions-Policy",
+            value: "camera=(), microphone=(), geolocation=(), payment=()",
           },
           {
-            key: "X-Content-Type-Options",
-            value: "nosniff",
+            key: "Strict-Transport-Security",
+            value: "max-age=63072000; includeSubDomains; preload",
           },
+          { key: cspHeader, value: cspValue },
         ],
       },
     ];

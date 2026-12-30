@@ -43,7 +43,7 @@ export default function WalletAuthCallbackPage() {
     if (token) {
       // Persist the token from the redirect
       if (typeof window !== "undefined") {
-        localStorage.setItem("auth_token", token);
+        /* use setAccessToken */ void (, token);
       }
 
       setStatus("success");
